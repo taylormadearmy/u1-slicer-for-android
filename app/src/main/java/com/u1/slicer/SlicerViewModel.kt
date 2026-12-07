@@ -7220,7 +7220,14 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                             u1NozzleDiameter, tools,
                             if (_sliceMixToolSpace.value) GcodeToolSpace.PHYSICAL else GcodeToolSpace.CANONICAL,
                         )
-                        requirements.validate(printerForSlice?.u1Nozzles ?: U1NozzleConfiguration(), resolveExportMapping())
+                        val nozzleMapping = resolveExportMapping()
+                        diagnostics.recordEvent("u1_nozzle_validation", mapOf(
+                            "tools" to tools,
+                            "toolSpace" to requirements.toolSpace.name,
+                            "canonicalCount" to _canonicalFilamentList.value?.size,
+                            "mapping" to nozzleMapping,
+                        ))
+                        requirements.validate(printerForSlice?.u1Nozzles ?: U1NozzleConfiguration(), nozzleMapping)
                         gcode.appendText("\n${requirements.toGcodeLine()}\n")
                     }
                     val preparedBambuArtifact = if (
@@ -7322,7 +7329,10 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                             // Save / Share / Send already produce, and
                             // unifies all four export paths through one
                             // resolver.
-                            canonicalListSize = _canonicalFilamentList.value?.size,
+                            canonicalListSize = maxOf(
+                                _canonicalFilamentList.value?.size ?: 0,
+                                outputValidation.parsedGcode?.perExtruderFilamentMm?.size ?: 0,
+                            ),
                             colorMappingCsv = resolveExportMapping()
                                 ?.takeIf { it.isNotEmpty() }
                                 ?.joinToString(","),
@@ -8772,6 +8782,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             selectedExtruder = _selectedExtruder.value,
             confirmedMappingFileIndices = mappingFileIndices,
             slotCount = activePhysicalSlotCount(),
+            requiredToolCount = (_parsedGcode.value?.perExtruderFilamentMm
+                ?.indexOfLast { it > 0f } ?: -1) + 1,
         )
     }
 
@@ -10019,68 +10031,56 @@ internal fun buildProfileOverridesImpl(
         result["ironing_type"] = ironing
     }
 
-    // Support keys: when mode is USE_FILE and the file has its own config (Bambu 3MF),
-    // omit enable_support so the file's original value survives through ProfileEmbedder's
-    // preserve path. Without this, cfg.supportEnabled defaults to false and stomps the
-    // file's embedded support=true (B10 fix). For STL/non-Bambu files (no source config),
-    // always emit — cfg.supportEnabled IS the user's intent.
-    //
-    // Sub-settings (type, angle, speed, etc.) each emit when the full support block is
-    // active OR when the user has explicitly set that particular setting to OVERRIDE mode.
-    // This prevents stale OVERRIDE state from being silently dropped when the user later
-    // reverts the top-level supports toggle back to USE_FILE (B125 siblings).
-    val supportBlockActive = ov.supports.mode != OverrideMode.USE_FILE || !hasSourceConfig
-    if (supportBlockActive) {
+    // Each control owns its override mode. Enabling supports must not replace
+    // File subsettings with SliceConfig defaults ("normal" is manual in Orca).
+    fun emitSupportSetting(mode: OverrideMode): Boolean =
+        !hasSourceConfig || mode != OverrideMode.USE_FILE
+
+    if (emitSupportSetting(ov.supports.mode))
         result["enable_support"] = if (supportEnabled) "1" else "0"
-    }
-    if (supportBlockActive || ov.supportAngle.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportAngle.mode))
         result["support_threshold_angle"] = supportAngle.toString()
-    if (supportBlockActive || ov.supportType.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportType.mode))
         result["support_type"] = supportType
-    if (supportBlockActive || ov.supportBuildPlateOnly.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportBuildPlateOnly.mode))
         result["support_on_build_plate_only"] = if (supportBuildPlateOnly) "1" else "0"
-    if (supportBlockActive || ov.supportPattern.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportPattern.mode))
         result["support_base_pattern"] = supportPattern
-    if (supportBlockActive || ov.supportPatternSpacing.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportPatternSpacing.mode))
         result["support_base_pattern_spacing"] = supportPatternSpacing.toString()
-    if (supportBlockActive || ov.supportInterfaceTopLayers.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportInterfaceTopLayers.mode))
         result["support_interface_top_layers"] = supportInterfaceTopLayers.toString()
-    if (supportBlockActive || ov.supportInterfaceBottomLayers.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportInterfaceBottomLayers.mode))
         result["support_interface_bottom_layers"] = supportInterfaceBottomLayers.toString()
-    if (supportBlockActive || ov.supportXyDistance.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportXyDistance.mode))
         result["support_object_xy_distance"] = supportXyDistance.toString()
-    if (supportBlockActive || ov.supportInterfacePattern.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportInterfacePattern.mode))
         result["support_interface_pattern"] = supportInterfacePattern
-    if (supportBlockActive || ov.supportInterfaceSpacing.mode == OverrideMode.OVERRIDE)
+    if (emitSupportSetting(ov.supportInterfaceSpacing.mode))
         result["support_interface_spacing"] = supportInterfaceSpacing.toString()
-    // support_speed 0 = auto; only emit positive values
-    if ((supportBlockActive || ov.supportSpeed.mode == OverrideMode.OVERRIDE) && supportSpeed > 0)
+    // The UI uses zero for auto; Orca's support_speed requires a positive value.
+    if (emitSupportSetting(ov.supportSpeed.mode) && supportSpeed > 0)
         result["support_speed"] = supportSpeed.toString()
-    // Tree support parameters — only relevant when support type is tree
-    val isTree = supportType.startsWith("tree") &&
-        (supportBlockActive || ov.supportType.mode == OverrideMode.OVERRIDE)
+
+    // A File type may be tree even when the fallback SliceConfig says normal.
+    val isTree = supportType.startsWith("tree") ||
+        (hasSourceConfig && ov.supportType.mode == OverrideMode.USE_FILE)
     if (isTree) {
-        if (supportBlockActive || ov.treeSupportBranchAngle.mode == OverrideMode.OVERRIDE)
+        if (emitSupportSetting(ov.treeSupportBranchAngle.mode))
             result["tree_support_branch_angle"] = treeSupportBranchAngle.toString()
-        if (supportBlockActive || ov.treeSupportBranchDistance.mode == OverrideMode.OVERRIDE)
+        if (emitSupportSetting(ov.treeSupportBranchDistance.mode))
             result["tree_support_branch_distance"] = treeSupportBranchDistance.toString()
-        if (supportBlockActive || ov.treeSupportBranchDiameter.mode == OverrideMode.OVERRIDE)
+        if (emitSupportSetting(ov.treeSupportBranchDiameter.mode))
             result["tree_support_branch_diameter"] = treeSupportBranchDiameter.toString()
     }
 
-    // support_filament / support_interface_filament: emit whenever the user has
-    // explicitly chosen a filament slot — regardless of whether ov.supports is
-    // USE_FILE or the file has a source config. The gate above only preserves the
-    // file's enable_support value; it must not suppress an explicit extruder choice
-    // (B125: H2C shoe with USE_FILE + hasSourceConfig silently dropped E4 support).
-    if (supportFilament > 0 &&
-        (ov.supportFilament.mode == OverrideMode.OVERRIDE || supportBlockActive)) {
+    // Zero means current filament and must replace an embedded explicit tool.
+    if (emitSupportSetting(ov.supportFilament.mode) &&
+        (supportFilament > 0 || hasSourceConfig))
         result["support_filament"] = supportFilament.toString()
-    }
-    if (supportInterfaceFilament > 0 &&
-        (ov.supportInterfaceFilament.mode == OverrideMode.OVERRIDE || supportBlockActive)) {
+    if (emitSupportSetting(ov.supportInterfaceFilament.mode) &&
+        (supportInterfaceFilament > 0 || hasSourceConfig))
         result["support_interface_filament"] = supportInterfaceFilament.toString()
-    }
 
     // Stage 2 — full-spectrum: only emit when the caller set a recipe.
     // Empty (default) lets an embedded 3MF's project_settings.config value survive

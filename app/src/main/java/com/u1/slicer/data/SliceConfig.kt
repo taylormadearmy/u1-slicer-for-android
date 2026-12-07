@@ -32,7 +32,7 @@ data class SliceConfig(
 
     // Support
     @JvmField var supportEnabled: Boolean = false,
-    @JvmField var supportType: String = "normal",
+    @JvmField var supportType: String = "normal(auto)",
     @JvmField var supportAngle: Float = 45f,
     @JvmField var supportFilament: Int = 0,
     @JvmField var supportInterfaceFilament: Int = 0,

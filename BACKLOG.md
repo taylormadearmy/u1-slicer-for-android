@@ -4,6 +4,12 @@ Open bugs, features, and investigations. Everything else is done — see git log
 
 ## Open Bugs
 
+### Imported support settings and virtual interface tools - FIXED, UNRELEASED
+
+- **Report**: `WhiteTail+Skull+Mount.3mf` loses supports when Supports is overridden. Selecting E2 PLA as the interface also produces an E10 nozzle error. The file has eight declared filaments, and the dropdown assigns synthetic filament 10 to that interface choice.
+- **Fix**: preserve each support setting left on File, use automatic normal supports for new configurations, and include generated filament indices in nozzle validation and export mappings. Saved jobs retain the complete mapping.
+- **Validation**: all 2,409 JVM tests pass, including regressions against the supplied archive. The signed `5.0.13-skull-fix1` candidate passes package, certificate, manifest, and native packaging checks. The reporter confirmed that the candidate works on 2026-12-07. Broader device regression testing is pending the next set of changes. No release has been published for this fix.
+
 ### Resolved project filament import (GitHub #194) — FIXED, RELEASED v5.0.12 (released 2026-11-26)
 - **Report**: the supplied Panchroma CoPE bundle inherits a missing `Panchroma CoPE @Snapmaker U1` parent. Loading a usable 3MF does not populate Filament Library, despite the old error suggesting a project export.
 - **Fix**: Filament Library's Import profile accepts an Orca project 3MF directly and saves its resolved supported filament fields. The adapter reads `Metadata/project_settings.config`, selects each filament's Direct Drive Standard variant, preserves actual project colours, distinguishes duplicate names, and rejects invalid thermal targets. Stale per-preset files are ignored. Central-directory access handles Orca's stored previews with data descriptors; compressed size, metadata size, directory size, and entry count are checked before ZIP allocation, and temporary files are removed.

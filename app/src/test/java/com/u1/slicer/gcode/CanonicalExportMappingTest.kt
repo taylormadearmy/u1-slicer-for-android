@@ -2,6 +2,9 @@ package com.u1.slicer.gcode
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import com.u1.slicer.machine.U1SliceNozzles
+import com.u1.slicer.data.U1NozzleConfiguration
 import org.junit.Test
 import java.io.File
 
@@ -16,6 +19,89 @@ import java.io.File
  * Spec: docs/superpowers/specs/2026-04-28-canonical-export-mapping-helper-design.md
  */
 class CanonicalExportMappingTest {
+
+    @Test
+    fun confirmedMappingKeepsGeneratedToolsBeyondDeclaredFilaments() {
+        val confirmed = listOf(3, 1, 2, 0, 0, 1, 2, 3, 0, 1)
+        val resolved = resolveCanonicalExportMapping(
+            canonicalSize = 8,
+            confirmedMapping = confirmed,
+            selectedExtruder = 0,
+            requiredToolCount = 10,
+        )
+        assertEquals(confirmed, resolved)
+        U1SliceNozzles(0.4f, listOf(9), GcodeToolSpace.CANONICAL)
+            .validate(U1NozzleConfiguration(), resolved)
+    }
+
+    @Test
+    fun generatedToolsExtendSingleColourMappingWithoutChangingTheSelectedHead() {
+        val resolved = resolveCanonicalExportMapping(
+            canonicalSize = 1,
+            confirmedMapping = null,
+            selectedExtruder = 3,
+            requiredToolCount = 10,
+        )
+        assertEquals(listOf(3, 1, 2, 3, 0, 1, 2, 3, 0, 1), resolved)
+        val requirement = U1SliceNozzles(0.4f, listOf(0, 9), GcodeToolSpace.CANONICAL)
+        requirement.validate(U1NozzleConfiguration(), resolved)
+        assertThrows(IllegalArgumentException::class.java) {
+            requirement.validate(U1NozzleConfiguration().withDiameter(1, 0.6f), resolved)
+        }
+    }
+
+    @Test
+    fun generatedToolMappingPreservesSparsePlateChoices() {
+        val resolved = resolveCanonicalExportMapping(
+            canonicalSize = 8,
+            confirmedMapping = listOf(3),
+            selectedExtruder = 0,
+            confirmedMappingFileIndices = listOf(6),
+            requiredToolCount = 10,
+        )
+        assertEquals(listOf(0, 1, 2, 3, 0, 1, 3, 3, 0, 1), resolved)
+    }
+
+    @Test
+    fun generatedToolExportRewritesBodyAndNozzleMetadata() {
+        val source = File.createTempFile("generated-tool", ".gcode")
+        val output = File.createTempFile("physical-tool", ".gcode")
+        try {
+            val requirement = U1SliceNozzles(0.4f, listOf(9), GcodeToolSpace.CANONICAL)
+            source.writeText("T9\nM104 T9 S200\n${requirement.toGcodeLine()}\n")
+            val mapping = requireNotNull(resolveExportMappingForToolSpace(
+                toolSpace = GcodeToolSpace.CANONICAL,
+                canonicalSize = 8,
+                confirmedMapping = listOf(3),
+                selectedExtruder = 0,
+                requiredToolCount = 10,
+            ))
+            requirement.validate(U1NozzleConfiguration(), mapping)
+            applyPrintTimeRemap(source.absolutePath, output.absolutePath, mapping)
+            assertEquals("T1", output.readLines()[0])
+            assertEquals("M104 T1 S200", output.readLines()[1])
+            assertEquals(U1SliceNozzles(0.4f, listOf(1), GcodeToolSpace.PHYSICAL), U1SliceNozzles.read(output))
+        } finally {
+            source.delete()
+            output.delete()
+        }
+    }
+
+    @Test
+    fun physicalToolSpaceDoesNotFoldAnUnavailableTool() {
+        val mapping = resolveExportMappingForToolSpace(
+            toolSpace = GcodeToolSpace.PHYSICAL,
+            canonicalSize = 8,
+            confirmedMapping = null,
+            selectedExtruder = 0,
+            requiredToolCount = 10,
+        )
+        assertNull(mapping)
+        assertThrows(IllegalArgumentException::class.java) {
+            U1SliceNozzles(0.4f, listOf(9), GcodeToolSpace.PHYSICAL)
+                .validate(U1NozzleConfiguration(), mapping)
+        }
+    }
 
     @Test
     fun fullCanonicalMapping_returnedAsIs() {

@@ -10,6 +10,56 @@ import org.junit.Test
 class SlicingOverridesTest {
 
     @Test
+    fun `enabling supports preserves file support subsettings and explicit PLA interface`() {
+        val overrides = SlicingOverrides(
+            supports = OverrideValue(OverrideMode.OVERRIDE, true),
+            supportInterfaceFilament = OverrideValue(OverrideMode.OVERRIDE, 2),
+        )
+        val result = buildProfileOverridesImpl(SliceConfig(), overrides, slotCount = 4, hasSourceConfig = true)
+        assertEquals("1", result["enable_support"])
+        assertEquals("2", result["support_interface_filament"])
+        assertEquals(
+            "Only the two overridden support settings should replace the file values",
+            setOf("enable_support", "support_interface_filament"),
+            result.keys.filter { it == "enable_support" || it.startsWith("support_") || it.startsWith("tree_support_") }.toSet(),
+        )
+    }
+
+    @Test
+    fun `Orca support defaults apply independently of the supports toggle`() {
+        val overrides = SlicingOverrides(
+            supportType = OverrideValue(OverrideMode.ORCA_DEFAULT),
+            supportInterfaceFilament = OverrideValue(OverrideMode.ORCA_DEFAULT),
+            supportAngle = OverrideValue(OverrideMode.ORCA_DEFAULT),
+        )
+        val result = buildProfileOverridesImpl(SliceConfig(), overrides, slotCount = 4, hasSourceConfig = true)
+        assertEquals("normal(auto)", result["support_type"])
+        assertEquals("0", result["support_interface_filament"])
+        assertEquals("30", result["support_threshold_angle"])
+        assertFalse(result.containsKey("enable_support"))
+    }
+
+    @Test
+    fun `tree branch override applies when support type comes from file`() {
+        val overrides = SlicingOverrides(treeSupportBranchAngle = OverrideValue(OverrideMode.OVERRIDE, 50))
+        val result = buildProfileOverridesImpl(SliceConfig(), overrides, slotCount = 4, hasSourceConfig = true)
+        assertEquals("50", result["tree_support_branch_angle"])
+        assertFalse(result.containsKey("support_type"))
+    }
+
+    @Test
+    fun `current filament override replaces an embedded support tool`() {
+        val overrides = SlicingOverrides(supportFilament = OverrideValue(OverrideMode.OVERRIDE, 0))
+        val result = buildProfileOverridesImpl(SliceConfig(), overrides, slotCount = 4, hasSourceConfig = true)
+        assertEquals("0", result["support_filament"])
+    }
+
+    @Test
+    fun `new slice config defaults to automatic normal supports`() {
+        assertEquals("normal(auto)", SliceConfig().supportType)
+    }
+
+    @Test
     fun `ironing override survives settings serialization`() {
         val restored = SlicingOverrides.fromJson(
             """{"ironing":{"mode":"OVERRIDE","value":"topmost"}}""",

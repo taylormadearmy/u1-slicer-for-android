@@ -79,6 +79,9 @@ fun gcodeToolSpaceToDb(value: GcodeToolSpace): String = value.name
  *   correspond to canonical fileIndices 0..size-1. Reviewer 3's P1
  *   "resolver invents wrong slots" finding requires this to avoid
  *   silently misclassifying T-indices on multi-plate sparse files.
+ * @param requiredToolCount Covers tools actually used by generated G-code, including
+ *   support or paint tools beyond the source filament list. Unconfirmed entries
+ *   use the same modulo-slot fallback as other canonical filaments.
  * @param selectedExtruder Physical slot to use for single-colour
  *   files where [confirmedMapping] is null.
  *
@@ -90,9 +93,11 @@ fun resolveCanonicalExportMapping(
     selectedExtruder: Int,
     confirmedMappingFileIndices: List<Int>? = null,
     slotCount: Int = 4,
+    requiredToolCount: Int = 0,
 ): List<Int>? {
     val slots = slotCount.coerceIn(1, 4)
-    if (canonicalSize == 0) {
+    val mappingSize = maxOf(canonicalSize, requiredToolCount)
+    if (mappingSize == 0) {
         // B106: non-canonical single-colour (raw STL). Still apply the user's
         // physical slot so T0 in the sliced G-code is rewritten to the selected
         // extruder at send time. Without this, STL sliced with E3 selected stays
@@ -116,28 +121,28 @@ fun resolveCanonicalExportMapping(
             val byFileIdx = mutableMapOf<Int, Int>()
             confirmedMappingFileIndices.zip(confirmedMapping)
                 .forEach { (fileIdx, slot) ->
-                    if (fileIdx in 0 until canonicalSize) {
+                    if (fileIdx in 0 until mappingSize) {
                         byFileIdx[fileIdx] = slot.clamp()
                     }
                 }
-            return List(canonicalSize) { i ->
+            return List(mappingSize) { i ->
                 byFileIdx[i] ?: (i % slots)
             }
         }
-        return if (confirmedMapping.size >= canonicalSize) {
-            confirmedMapping.take(canonicalSize).map { it.clamp() }
+        return if (confirmedMapping.size >= mappingSize) {
+            confirmedMapping.take(mappingSize).map { it.clamp() }
         } else {
-            List(canonicalSize) { i ->
+            List(mappingSize) { i ->
                 if (i < confirmedMapping.size) confirmedMapping[i].clamp() else (i % slots)
             }
         }
     }
 
-    if (canonicalSize == 1) {
-        return listOf(selectedExtruder.clamp())
+    if (canonicalSize <= 1) {
+        return List(mappingSize) { i -> if (i == 0) selectedExtruder.clamp() else i % slots }
     }
 
-    return List(canonicalSize) { it % slots }
+    return List(mappingSize) { it % slots }
 }
 
 fun resolveExportMappingForToolSpace(
@@ -147,6 +152,7 @@ fun resolveExportMappingForToolSpace(
     selectedExtruder: Int,
     confirmedMappingFileIndices: List<Int>? = null,
     slotCount: Int = 4,
+    requiredToolCount: Int = 0,
 ): List<Int>? {
     if (toolSpace == GcodeToolSpace.PHYSICAL) return null
     return resolveCanonicalExportMapping(
@@ -155,6 +161,7 @@ fun resolveExportMappingForToolSpace(
         selectedExtruder = selectedExtruder,
         confirmedMappingFileIndices = confirmedMappingFileIndices,
         slotCount = slotCount,
+        requiredToolCount = requiredToolCount,
     )
 }
 
