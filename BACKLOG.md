@@ -4,11 +4,16 @@ Open bugs, features, and investigations. Everything else is done — see git log
 
 ## Open Bugs
 
-### Imported support settings and virtual interface tools - FIXED, UNRELEASED
+### Model loading reliability
+
+- Android 17 denied foreground promotion in LongOpService.onStartCommand while loading Foldy coaster in the background. This differs from the startup timeout in #158.
+- F1 calendar lost a streamClean temporary file while loading with 41 MiB free. Check cache eviction and handling of insufficient space. Both scenarios passed isolated retries.
+
+### Imported support settings and virtual interface tools - FIXED, RELEASED v5.0.14
 
 - **Report**: `WhiteTail+Skull+Mount.3mf` loses supports when Supports is overridden. Selecting E2 PLA as the interface also produces an E10 nozzle error. The file has eight declared filaments, and the dropdown assigns synthetic filament 10 to that interface choice.
 - **Fix**: preserve each support setting left on File, use automatic normal supports for new configurations, and include generated filament indices in nozzle validation and export mappings. Saved jobs retain the complete mapping.
-- **Validation**: all 2,409 JVM tests pass, including regressions against the supplied archive. The signed `5.0.13-skull-fix1` candidate passes package, certificate, manifest, and native packaging checks. The reporter confirmed that the candidate works on 2026-12-07. Broader device regression testing is pending the next set of changes. No release has been published for this fix.
+- **Validation**: all 2,409 JVM tests pass, including regressions against the supplied archive. The signed `5.0.13-skull-fix1` candidate passes package, certificate, manifest, and native packaging checks. The reporter confirmed that the candidate works on 2026-12-07. Shipped in v5.0.14 following combined device testing.
 
 ### Resolved project filament import (GitHub #194) — FIXED, RELEASED v5.0.12 (released 2026-11-26)
 - **Report**: the supplied Panchroma CoPE bundle inherits a missing `Panchroma CoPE @Snapmaker U1` parent. Loading a usable 3MF does not populate Filament Library, despite the old error suggesting a project export.
@@ -1201,6 +1206,8 @@ The following are candidate options for M5. We'll choose which to build next. Al
 - Useful for both routine Snapmaker Orca updates and the eventual FullSpectrum fork evaluation (F14)
 
 ## Closed (recent)
+
+- **[v5.0.14](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.14) (released 2026-12-14)** adds multi-select and archive preset imports, collapsible filament cards with a saved default, and fixes Prepare colours after adding a plate, file support overrides and synthetic interface tool mapping. Combined checks passed 2,423 JVM tests, 581 independent device tests and 35 release native tests. The app E2E batch passed 35 of 37 cases, with both failures passing separately. Files installation and Play Protect scans passed. Published APK SHA-256 is `02d5a12aa0cb9055fd090294c1d3e83fe7288288134550df6cdc0ea259641f63`.
 
 - **v5.0.13 (released 2026-11-26):** Corrected release source provenance after v5.0.12 was accidentally tagged from the default branch. The replacement tag explicitly resolves to APK build commit `31690560aa498b7f4ddbe7b79ad1adbe4db08cab`. Only versionCode/versionName changed from the previously tested app source. Clean build, signing continuity, manifest comparison, unchanged native library, and native packaging checks passed; the full functional suites were not repeated for this version-only release. Published APK SHA-256: `2489f8a43860738d00a21930c6a6d6fdc5253ed06f843008d42a2b7e7795866d`. The Google Play Protect warning remains unresolved; this provenance correction is not a demonstrated warning fix. [Release and APK](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.13).
 
