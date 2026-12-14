@@ -14,6 +14,106 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OrcaProfileBundleImporterTest {
+    private fun batchImporter(maxTotalBytes: Int = 8 * 1024 * 1024) = OrcaProfileBundleImporter(
+        loadMissing = { _, _, _ -> null },
+        validateMachine = { error("Preset import must not validate a machine") },
+        parseFilaments = { parseFilamentJson(it) },
+        parseProcesses = ProcessProfileParser::parse,
+        maxTotalBytes = maxTotalBytes,
+    )
+
+    private fun source(name: String, text: String) = OrcaImportSource(name) { text.byteInputStream() }
+
+    @Test
+    fun `multiple documents resolve a parent selected after its child`() = runTest {
+        val result = batchImporter().importAll(listOf(
+            source("child.json", """{"type":"filament","name":"Child","inherits":"Base","nozzle_temperature":["245"]}"""),
+            source("base.json", """{"type":"filament","name":"Base","instantiation":"false","filament_type":["PETG"],"hot_plate_temp":["80"]}"""),
+        ), OrcaProfileType.FILAMENT)
+        assertEquals(1, result.filaments.size)
+        assertEquals(245, result.filaments.single().nozzleTemp)
+        assertEquals(80, result.filaments.single().bedTemp)
+    }
+
+    @Test
+    fun `plain zip imports nested process presets and resolves inheritance`() = runTest {
+        val result = batchImporter().import(ByteArrayInputStream(zipOf(
+            "process/base.json" to """{"type":"process","name":"Base","instantiation":"false","wall_loops":"4"}""",
+            "process/child.json" to """{"type":"process","name":"Fine","inherits":"Base","layer_height":"0.12"}""",
+        )), "presets.zip", OrcaProfileType.PROCESS)
+        assertEquals("Fine", result.processes.single().name)
+        assertEquals("4", result.processes.single().keys["wall_loops"])
+        assertEquals("0.12", result.processes.single().keys["layer_height"])
+    }
+
+    @Test
+    fun `plain zip accepts simple filament json without a type`() = runTest {
+        val result = batchImporter().import(ByteArrayInputStream(zipOf(
+            "one.json" to """{"name":"One","material":"PLA","nozzle_temp":215}""",
+            "two.json" to """{"name":"Two","material":"ABS","nozzle_temp":255}""",
+        )), "filaments.zip", OrcaProfileType.FILAMENT)
+        assertEquals(listOf("One", "Two"), result.filaments.map { it.name })
+    }
+
+    @Test
+    fun `zip and loose documents share parent presets`() = runTest {
+        val zip = zipOf("child.json" to """{"type":"process","name":"Child","inherits":"Base","wall_loops":"3"}""")
+        val result = batchImporter().importAll(listOf(
+            OrcaImportSource("child.orca_process") { ByteArrayInputStream(zip) },
+            source("base.json", """{"type":"process","name":"Base","instantiation":"false","layer_height":"0.16"}"""),
+        ), OrcaProfileType.PROCESS)
+        assertEquals("0.16", result.processes.single().keys["layer_height"])
+    }
+
+    @Test
+    fun `failed batch identifies malformed file and closes all opened streams`() = runTest {
+        var closed = 0
+        val sources = listOf("""{"type":"process","name":"Good","wall_loops":"3"}""", "bad json").mapIndexed { i, text ->
+            OrcaImportSource("$i.json") {
+                object : ByteArrayInputStream(text.toByteArray()) {
+                    override fun close() { closed++; super.close() }
+                }
+            }
+        }
+        val error = runCatching { batchImporter().importAll(sources, OrcaProfileType.PROCESS) }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().startsWith("1.json:"))
+        assertEquals(2, closed)
+    }
+
+    @Test
+    fun `batch rejects duplicate preset names`() = runTest {
+        val text = """{"type":"process","name":"Same","wall_loops":"3"}"""
+        val error = runCatching {
+            batchImporter().importAll(listOf(source("one.json", text), source("two.json", text)), OrcaProfileType.PROCESS)
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("duplicate"))
+    }
+
+    @Test
+    fun `batch enforces combined size limit`() = runTest {
+        val one = """{"type":"process","name":"One","wall_loops":"3"}"""
+        val two = one.replace("One", "Two")
+        val error = runCatching {
+            batchImporter(maxTotalBytes = one.length + 10).importAll(
+                listOf(source("one.json", one), source("two.json", two)), OrcaProfileType.PROCESS,
+            )
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("too large"))
+    }
+
+    @Test
+    fun `plain zip rejects traversal paths and missing parents`() = runTest {
+        for ((path, json, message) in listOf(
+            Triple("../bad.json", "{}", "unsafe path"),
+            Triple("child.json", """{"type":"process","name":"Child","inherits":"Missing","wall_loops":"3"}""", "Missing parent preset"),
+        )) {
+            val error = runCatching {
+                batchImporter().import(ByteArrayInputStream(zipOf(path to json)), "presets.zip", OrcaProfileType.PROCESS)
+            }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains(message))
+        }
+    }
+
     @Test
     fun `supplied CoPE bundle reports missing parent while resolved export imports child overrides`() = runTest {
         val importer = importer(

@@ -14,6 +14,9 @@ interface FilamentDao {
     @Insert
     suspend fun insert(profile: FilamentProfile): Long
 
+    @Insert
+    suspend fun insertAll(profiles: List<FilamentProfile>)
+
     @Update
     suspend fun update(profile: FilamentProfile)
 

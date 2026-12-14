@@ -2284,6 +2284,13 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         processProfilesRepo.activeProfile
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    val expandFilamentProfiles = settingsRepo.expandFilamentProfiles
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setExpandFilamentProfiles(expanded: Boolean) {
+        viewModelScope.launch { settingsRepo.saveExpandFilamentProfiles(expanded) }
+    }
+
     fun importProcessProfilesFromJson(json: String, fallbackName: String, onResult: (Int) -> Unit = {}) =
         importProcessProfiles(onResult) {
             container.orcaProfileBundleImporter.import(
@@ -2291,14 +2298,18 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             ).processes
         }
 
-    fun importProcessProfilesFromDocument(uri: Uri) = importProcessProfiles({}) {
+    fun importProcessProfilesFromDocument(uri: Uri) = importProcessProfilesFromDocuments(listOf(uri))
+
+    fun importProcessProfilesFromDocuments(uris: List<Uri>) = importProcessProfiles({}) {
         val context = getApplication<Application>()
-        val name = context.documentDisplayName(uri) ?: "process.json"
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            container.orcaProfileBundleImporter.import(
-                input, name, com.u1.slicer.machine.OrcaProfileType.PROCESS,
-            ).processes
-        } ?: error("Could not read preset file")
+        container.orcaProfileBundleImporter.importAll(
+            uris.map { uri ->
+                com.u1.slicer.machine.OrcaImportSource(context.documentDisplayName(uri) ?: "process.json") {
+                    context.contentResolver.openInputStream(uri) ?: error("Could not read preset file")
+                }
+            },
+            com.u1.slicer.machine.OrcaProfileType.PROCESS,
+        ).processes
     }
 
     private fun importProcessProfiles(onResult: (Int) -> Unit, read: suspend () -> List<com.u1.slicer.data.ProcessProfile>) {
@@ -2316,7 +2327,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 onResult(0)
                 return@launch
             }
-            parsed.forEach { processProfilesRepo.add(it) }
+            processProfilesRepo.addAll(parsed)
             _toastEvents.tryEmit("Imported ${parsed.size} process profile${if (parsed.size == 1) "" else "s"}")
             onResult(parsed.size)
         }
@@ -3996,6 +4007,24 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         if (!addOk) return
+        // Appending changes both the chip palette and the native preview's compact
+        // extruder order. Neither is scoped to the originally selected plate anymore.
+        val appendInfo = _threeMfInfo.value
+        val appendCanonical = _canonicalFilamentList.value
+        if (appendInfo != null && appendCanonical != null) {
+            val bedState = readPlateStateFromNative()
+            val bedInfo = com.u1.slicer.bambu.prepareInfoAfterAppend(
+                appendInfo, bedState, appendCanonical,
+            )
+            _colorMapping.value?.let { mapping ->
+                _colorMapping.value = com.u1.slicer.bambu.colorMappingAfterAppend(
+                    appendInfo, bedInfo, mapping, appendCanonical.size, activePhysicalSlotCount(),
+                )
+            }
+            _threeMfInfo.value = bedInfo
+            refreshMappedPreviewColors(extruderPresets.value)
+        }
+        NativeLibrary.previewMutex.withLock { refreshMeshSourceExtruders() }
         val publishPositions = customObjectPositions
         if (publishPositions != null) _multiObjectPositions.value = publishPositions
         // F66 review-2026-05-30 P0: file-B's new objects had no entry in
@@ -7741,11 +7770,11 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun importFilaments(profiles: List<FilamentProfile>) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val existingNames = filamentDao.getAll().first().map { it.name }.toSet()
-            profiles.filter { it.name !in existingNames }.forEach { filamentDao.insert(it) }
-        }
+    suspend fun importFilaments(profiles: List<FilamentProfile>): Int = withContext(Dispatchers.IO) {
+        val existingNames = filamentDao.getAll().first().map { it.name }.toSet()
+        val added = profiles.distinctBy { it.name }.filter { it.name !in existingNames }
+        filamentDao.insertAll(added)
+        added.size
     }
 
     fun updateFilament(profile: FilamentProfile) {

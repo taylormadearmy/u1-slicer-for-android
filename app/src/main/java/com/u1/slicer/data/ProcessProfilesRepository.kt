@@ -30,6 +30,7 @@ class ProcessProfilesRepository(private val context: Context) {
     val activeProfile: Flow<ProcessProfile?> = config.map { it.active }
 
     suspend fun add(profile: ProcessProfile) = mutate { applyAdd(it, profile) }
+    suspend fun addAll(profiles: List<ProcessProfile>) = mutate { it.copy(profiles = it.profiles + profiles) }
     suspend fun rename(id: String, name: String) = mutate { applyRename(it, id, name) }
     suspend fun delete(id: String) = mutate { applyDelete(it, id) }
     suspend fun setActive(id: String?) = mutate { applySetActive(it, id) }

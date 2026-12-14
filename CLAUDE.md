@@ -89,8 +89,8 @@ Public vulnerability reports should follow [`SECURITY.md`](SECURITY.md). Keep an
 ## Test
 
 ```bash
-./gradlew testDebugUnitTest                        # 2397 JVM unit tests
-./gradlew connectedDebugAndroidTest                # 579 independent device tests, uses Orchestrator
+./gradlew testDebugUnitTest                        # 2423 JVM unit tests
+./gradlew connectedDebugAndroidTest                # 581 independent device tests, uses Orchestrator
 ```
 
 For instrumentation against the release APK, build matching tests with `./gradlew -PinstrumentedBuildType=release assembleReleaseAndroidTest`. Pass that APK as `-ReleaseTestApk` and the normal debug test APK as `-DebugTestApk` to `scripts/run-release-native-regression.ps1`. Kotlin internal accessors include the build variant's module name, so a debug test APK cannot exercise every internal API in a release app. The driver restores both debug APKs after the release checks.
@@ -121,7 +121,7 @@ For local device IDs and any private E2E notes, consult `E2E_TESTING.local.md` i
 
 > **NEVER weaken a test assertion to make a failing test pass.** Do not change `>= 4` to `>= 2`, rename tests to match reduced expectations, or adjust expected values downward. Tests document correct behaviour. A failing test means the code regressed — investigate the root cause and fix the code, not the test.
 
-### Unit tests (`app/src/test/`) - 2397 tests across 263 reported test suites
+### Unit tests (`app/src/test/`) - 2423 tests
 
 - `machine/ProjectFilamentImporterTest.kt` (15) — resolved project imports, Standard variants, project colours, invalid temperatures, ZIP directory bounds, and temporary-file cleanup. `machine/OrcaProfileBundleImporterTest.kt` includes the supplied CoPE bundle, resolved export, and recorded Orca archive regression.
 
@@ -229,13 +229,13 @@ For local device IDs and any private E2E notes, consult `E2E_TESTING.local.md` i
 - `ui/MixSwatchPaletteSourceTest.kt` (6) — B140/B142/B142b: chooser mix palette from printer slot presets (never file-resolved colours), filament chip resolves mix slots to blend colour, model mix blends from extruderPresets, post-slice G-code/summary use slot-space palette when the slice was mix-assigned
 - `MeshPaletteLiveSourceTest.kt` (1) — B141: canonical Prepare recolor palette prefers the live per-volume extruder set (refreshed on assignment, includes mix ids) over static usedExtruderIndices
 
-### Instrumented tests (`app/src/androidTest/`) - 590 tests across 108 Kotlin source files
+### Instrumented tests (`app/src/androidTest/`) - 592 tests across 109 Kotlin source files
 
 Compose component tests using `createComposeRule()` require the debug-only `ui-test-manifest` activity. Run those UI classes on the debug variant; use native/ViewModel suites for exact signed-release APK checks.
 
 - `slicing/BambuNozzleWorkflowTest.kt` (17) verifies P1S/H2D STL and imported-3MF slicing at all four nozzle sizes, actual `.gcode.3mf` project export and metadata, incompatible processes, and stale-nozzle export rejection.
 
-The default runner executes 579 independent tests. Another 11 methods require the drivers named by `@RequiresExternalFixture`, including actual published 4.0.4 and 4.0.5 APK upgrade checks and mock-host upload safety. `scripts/run-v5-reconciliation-regression.ps1` runs all groups and the full U1/Bambu E2E batch with automatic full-sandbox restoration on the approved regression Pixel.
+The default runner executes 581 independent tests. Another 11 methods require the drivers named by `@RequiresExternalFixture`, including actual published 4.0.4 and 4.0.5 APK upgrade checks and mock-host upload safety. `scripts/run-v5-reconciliation-regression.ps1` runs all groups and the full U1/Bambu E2E batch with automatic full-sandbox restoration on the approved regression Pixel.
 
 - `slicing/DiscordPresetNativeTest.kt` (5) covers the unrestricted picker contract, supplied machine/process presets, custom enclosure G-code, chamber migration, and excluded-origin rejection.
 - `slicing/CosmosSourceFilamentRegressionTest.kt` (8) covers both original 6x4 drawer and top-cover projects: load/slice, plate switching, fresh-ViewModel session restoration, and material/colour edits. Checks include the selected filament's temperatures, flow and volumetric-speed limit.

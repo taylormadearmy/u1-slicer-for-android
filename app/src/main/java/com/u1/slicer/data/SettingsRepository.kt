@@ -47,6 +47,7 @@ class SettingsRepository(private val context: Context) {
         val PROJECT_MIXES = stringPreferencesKey("project_mixes")
         val FILAMENT_LIBRARY_FAVOURITES = stringPreferencesKey("filament_library_favourites")
         val FILAMENT_LIBRARY_RECENTS = stringPreferencesKey("filament_library_recents")
+        val EXPAND_FILAMENT_PROFILES = booleanPreferencesKey("expand_filament_profiles")
     }
 
     val sliceConfig: Flow<SliceConfig> = context.appDataStore.data.map { prefs ->
@@ -83,6 +84,14 @@ class SettingsRepository(private val context: Context) {
 
     val printerUrl: Flow<String> = context.appDataStore.data.map { prefs ->
         prefs[Keys.PRINTER_URL] ?: ""
+    }
+
+    val expandFilamentProfiles: Flow<Boolean> = context.appDataStore.data.map { prefs ->
+        prefs[Keys.EXPAND_FILAMENT_PROFILES] ?: false
+    }
+
+    suspend fun saveExpandFilamentProfiles(expanded: Boolean) {
+        context.appDataStore.edit { prefs -> prefs[Keys.EXPAND_FILAMENT_PROFILES] = expanded }
     }
 
     val extruderPresets: Flow<List<ExtruderPreset>> = context.appDataStore.data.map { prefs ->

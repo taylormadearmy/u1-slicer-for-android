@@ -43,6 +43,10 @@ function Get-InstalledApkHash([string]$Package) {
 }
 try {
     Invoke-CheckedAdb @('install', '-r', $ReleaseApk)
+    # The disposable test package is large. Remove its prior variant before replacement.
+    if (& adb -s $Device shell pm path com.u1.slicer.orca.test) {
+        Invoke-CheckedAdb @('uninstall', 'com.u1.slicer.orca.test')
+    }
     Invoke-CheckedAdb @('install', '-r', $ReleaseTestApk)
     $inputs.installedReleaseSha256 = Get-InstalledApkHash 'com.u1.slicer.orca'
     $inputs.installedTestSha256 = Get-InstalledApkHash 'com.u1.slicer.orca.test'
@@ -86,6 +90,9 @@ try {
 } finally {
     try {
         Invoke-CheckedAdb @('install', '-r', $DebugApk)
+        if (& adb -s $Device shell pm path com.u1.slicer.orca.test) {
+            Invoke-CheckedAdb @('uninstall', 'com.u1.slicer.orca.test')
+        }
         Invoke-CheckedAdb @('install', '-r', $DebugTestApk)
     } finally {
         & "$PSScriptRoot/restore-reconciliation-device-data.ps1" -Device $Device -BackupPath $BackupPath `

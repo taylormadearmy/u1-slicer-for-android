@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +53,7 @@ fun FilamentScreen(
     onDelete: (FilamentProfile) -> Unit,
     onApply: (FilamentProfile) -> Unit,
     onSetDefault: (FilamentProfile) -> Unit,
-    onImport: (List<FilamentProfile>) -> Unit,
+    onImport: suspend (List<FilamentProfile>) -> Int,
     onBack: () -> Unit,
     // M3 Phase A: optional Mix-slot affordances. Null when the caller doesn't
     // need them (e.g. unit-test harness); production passes the manager + the
@@ -64,12 +66,16 @@ fun FilamentScreen(
     mixRecipeSource: MixedFilamentDefinitionSource = MixedFilamentDefinitionSource.MANAGER_STATE,
     onCreateEditableMixCopy: (() -> Unit)? = null,
     onRevertToImportedMixRecipe: (() -> Unit)? = null,
+    expandProfilesByDefault: Boolean = false,
+    onExpandProfilesByDefault: (Boolean) -> Unit = {},
 ) {
     var showDialog by remember { mutableStateOf(false) }
     var editingFilament by remember { mutableStateOf<FilamentProfile?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val importScope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    var importMessage by remember { mutableStateOf<String?>(null) }
 
     // M3 Phase A: mix-slot dialog state. `editingMix` non-null = Edit mode.
     var showMixDialog by remember { mutableStateOf(false) }
@@ -154,22 +160,32 @@ fun FilamentScreen(
     }
 
     val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        importing = true
         importScope.launch {
             try {
-                val name = context.documentDisplayName(uri) ?: "profile.json"
                 val container = (context.applicationContext as U1SlicerApplication).container
-                val profiles = context.contentResolver.openInputStream(uri)?.use { input ->
-                    container.orcaProfileBundleImporter.import(
-                        input, name, com.u1.slicer.machine.OrcaProfileType.FILAMENT,
-                    ).filaments
-                } ?: throw Exception("Could not read file")
+                val profiles = container.orcaProfileBundleImporter.importAll(
+                    uris.map { uri ->
+                        com.u1.slicer.machine.OrcaImportSource(context.documentDisplayName(uri) ?: "profile.json") {
+                            context.contentResolver.openInputStream(uri) ?: error("Could not read file")
+                        }
+                    }, com.u1.slicer.machine.OrcaProfileType.FILAMENT,
+                ).filaments
                 if (profiles.isEmpty()) throw Exception("No valid filament profiles found in file")
-                onImport(profiles)
+                val added = onImport(profiles)
+                val skipped = profiles.size - added
+                importMessage = buildString {
+                    append("Imported $added filament profile${if (added == 1) "" else "s"}.")
+                    if (skipped > 0) append(" Skipped $skipped existing.")
+                }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 importError = e.message ?: "Import failed"
+            } finally {
+                importing = false
             }
         }
     }
@@ -200,6 +216,15 @@ fun FilamentScreen(
         )
     }
 
+    importMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { importMessage = null },
+            title = { Text("Import complete") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { importMessage = null }) { Text("OK") } },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -211,6 +236,7 @@ fun FilamentScreen(
                 },
                 actions = {
                     TextButton(
+                        enabled = !importing,
                         onClick = {
                             importLauncher.launch(arrayOf("*/*"))
                         },
@@ -222,7 +248,7 @@ fun FilamentScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Import profile")
+                        Text(if (importing) "Importing…" else "Import profiles")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -244,6 +270,16 @@ fun FilamentScreen(
             modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item("profile-display") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Expand profiles by default", modifier = Modifier.weight(1f))
+                    Switch(checked = expandProfilesByDefault, onCheckedChange = onExpandProfilesByDefault)
+                }
+            }
             if (filaments.isEmpty()) {
                 item("filaments-empty") {
                     Column(
@@ -256,7 +292,7 @@ fun FilamentScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Add profiles manually or import JSON, an Orca bundle, or a project 3MF",
+                            "Import JSON files, ZIP archives, Orca bundles, or a project 3MF",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
                         )
@@ -266,6 +302,7 @@ fun FilamentScreen(
                 items(filaments, key = { it.id }) { filament ->
                     FilamentCard(
                         filament = filament,
+                        expandedByDefault = expandProfilesByDefault,
                         onEdit = {
                             editingFilament = filament
                             showDialog = true
@@ -524,13 +561,15 @@ internal fun parseHexColorOrDefault(hex: String, fallback: Color = Color(0xFF808
 }
 
 @Composable
-private fun FilamentCard(
+internal fun FilamentCard(
     filament: FilamentProfile,
+    expandedByDefault: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onApply: () -> Unit,
     onSetDefault: () -> Unit
 ) {
+    var expanded by rememberSaveable(filament.id, expandedByDefault) { mutableStateOf(expandedByDefault) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -538,12 +577,12 @@ private fun FilamentCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(filament.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(
+                    if (expanded) Text(
                         filament.material,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
@@ -562,28 +601,34 @@ private fun FilamentCard(
                         )
                     }
                 }
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse ${filament.name}" else "Expand ${filament.name}",
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                MiniStat("Nozzle", "${filament.nozzleTemp}\u00B0C")
-                MiniStat("Bed", "${filament.bedTemp}\u00B0C")
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onApply) { Text("Apply") }
-                if (!filament.isDefault) {
-                    TextButton(onClick = onSetDefault) { Text("Set Default") }
+            if (expanded) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    MiniStat("Nozzle", "${filament.nozzleTemp}\u00B0C")
+                    MiniStat("Bed", "${filament.bedTemp}\u00B0C")
                 }
-                TextButton(onClick = onEdit) { Text("Edit") }
-                if (!filament.isDefault) {
-                    TextButton(onClick = onDelete) {
-                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onApply) { Text("Apply") }
+                    if (!filament.isDefault) {
+                        TextButton(onClick = onSetDefault) { Text("Set Default") }
+                    }
+                    TextButton(onClick = onEdit) { Text("Edit") }
+                    if (!filament.isDefault) {
+                        TextButton(onClick = onDelete) {
+                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }

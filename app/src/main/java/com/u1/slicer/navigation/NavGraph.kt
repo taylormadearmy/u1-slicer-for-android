@@ -66,12 +66,15 @@ fun U1NavGraph(
             printerContent()
         }
         composable(Routes.FILAMENTS) {
+            val expandProfiles by viewModel.expandFilamentProfiles.collectAsState()
             val filaments by viewModel.filaments.collectAsState(initial = emptyList())
             val extruderPresets by viewModel.extruderPresets.collectAsState()
             val activeMachineProfile by viewModel.activeMachineProfile.collectAsState()
             val importedMixRecipe by viewModel.importedMixRecipeState.collectAsState()
             val mixRecipeSource by viewModel.mixRecipeSource.collectAsState()
             FilamentScreen(
+                expandProfilesByDefault = expandProfiles,
+                onExpandProfilesByDefault = viewModel::setExpandFilamentProfiles,
                 filaments = filaments,
                 onAdd = { viewModel.addFilament(it) },
                 onUpdate = { viewModel.updateFilament(it) },
@@ -102,7 +105,7 @@ fun U1NavGraph(
             ProcessProfilesScreen(
                 profiles = cfg.profiles,
                 activeId = cfg.activeId,
-                onImport = { uri -> viewModel.importProcessProfilesFromDocument(uri) },
+                onImport = { uris -> viewModel.importProcessProfilesFromDocuments(uris) },
                 onSetActive = { viewModel.setActiveProcessProfile(it) },
                 onRename = { id, name -> viewModel.renameProcessProfile(id, name) },
                 onDelete = { viewModel.deleteProcessProfile(it) },

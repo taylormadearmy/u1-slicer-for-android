@@ -19,6 +19,8 @@ data class ImportedOrcaBundle(
     val processes: List<ProcessProfile>,
 )
 
+data class OrcaImportSource(val name: String, val open: () -> InputStream)
+
 /** Resolves JSON and streamed Orca bundles without extracting archive paths to disk. */
 class OrcaProfileBundleImporter(
     private val loadMissing: (String, OrcaProfileType, String) -> String?,
@@ -33,7 +35,45 @@ class OrcaProfileBundleImporter(
         input: InputStream,
         fileName: String,
         expectedType: OrcaProfileType? = null,
+    ): ImportedOrcaBundle = importAll(listOf(OrcaImportSource(fileName) { input }), expectedType)
+
+    /** Reads all sources before resolving parents. Nothing is persisted on a failed batch. */
+    suspend fun importAll(
+        sources: List<OrcaImportSource>,
+        expectedType: OrcaProfileType? = null,
     ): ImportedOrcaBundle = withContext(Dispatchers.IO) {
+        require(sources.size in 1..MAX_ENTRIES) { "Select between 1 and $MAX_ENTRIES files." }
+        val presets = mutableListOf<RawPreset>()
+        val projectFilaments = mutableListOf<FilamentProfile>()
+        var totalBytes = 0
+        for (source in sources) {
+            try {
+                source.open().use { input ->
+                    val read = readSource(input, source.name, expectedType, projectFilaments)
+                    totalBytes += read.sumOf { it.text.toByteArray(Charsets.UTF_8).size }
+                    require(totalBytes <= maxTotalBytes) { "Selected presets are too large." }
+                    presets += read
+                    require(presets.size <= MAX_ENTRIES) { "Selected files contain too many presets." }
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (sources.size == 1) throw e
+                throw IllegalArgumentException("${source.name}: ${e.message ?: "Could not read preset"}", e)
+            }
+        }
+        require(expectedType == null || presets.any { it.type == expectedType } || projectFilaments.isNotEmpty()) {
+            "Select a ${expectedType?.name?.lowercase()} preset."
+        }
+        val resolved = resolvePresets(presets, expectedType)
+        resolved.copy(filaments = resolved.filaments + projectFilaments)
+    }
+
+    private fun readSource(
+        input: InputStream,
+        fileName: String,
+        expectedType: OrcaProfileType?,
+        projectFilaments: MutableList<FilamentProfile>,
+    ): List<RawPreset> {
         val buffered = input.buffered()
         buffered.mark(4)
         val signature = List(4) { buffered.read() }
@@ -45,16 +85,17 @@ class OrcaProfileBundleImporter(
             }
             val filaments = parseFilaments(ProjectFilamentImporter.read(buffered, maxEntryBytes, projectCacheDirectory))
             require(filaments.isNotEmpty()) { "Project contains no usable filament profiles." }
-            return@withContext ImportedOrcaBundle(emptyList(), filaments, emptyList())
+            projectFilaments += filaments
+            return emptyList()
         }
-        val presets = if (archive) readBundle(buffered, fileName) else readJson(buffered, fileName, expectedType)
+        val presets = if (archive) readBundle(buffered, fileName, expectedType) else readJson(buffered, fileName, expectedType)
         require(expectedType == null || presets.any { it.type == expectedType }) {
             "Select a ${expectedType?.name?.lowercase()} preset."
         }
-        resolvePresets(presets, expectedType)
+        return presets
     }
 
-    private fun readBundle(input: InputStream, fileName: String): List<RawPreset> {
+    private fun readBundle(input: InputStream, fileName: String, expectedType: OrcaProfileType?): List<RawPreset> {
         val expected = when {
             fileName.endsWith(".orca_printer", ignoreCase = true) -> BundleKind.PRINTER
             fileName.endsWith(".orca_filament", ignoreCase = true) -> BundleKind.FILAMENT
@@ -62,7 +103,13 @@ class OrcaProfileBundleImporter(
         }
         val files = readArchive(input)
         val manifestText = files[MANIFEST]
-            ?: throw IllegalArgumentException("Orca bundle has no $MANIFEST.")
+        if (manifestText == null) {
+            require(expected == null) { "Orca bundle has no $MANIFEST." }
+            require(files.isNotEmpty()) { "Archive contains no JSON presets." }
+            return files.flatMap { (path, text) ->
+                readJson(text.byteInputStream(), path, expectedType)
+            }
+        }
         val manifest = runCatching { JSONObject(manifestText) }.getOrElse {
             throw IllegalArgumentException("Orca bundle manifest is malformed.")
         }
@@ -113,7 +160,7 @@ class OrcaProfileBundleImporter(
             val type = profileType(json) ?: expectedType
                 ?: throw IllegalArgumentException("Preset has no supported profile type.")
             if (json.optString("name").isBlank() && type != OrcaProfileType.FILAMENT) {
-                val fallback = fileName.substringBeforeLast('.')
+                val fallback = fileName.substringAfterLast('/').substringBeforeLast('.')
                 json.put("name", if (objects.length() == 1) fallback else "$fallback #${index + 1}")
             }
             RawPreset("$index.json", json.toString(), json, type, null)

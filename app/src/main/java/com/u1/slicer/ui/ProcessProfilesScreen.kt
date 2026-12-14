@@ -31,7 +31,7 @@ import com.u1.slicer.data.ProcessProfile
 fun ProcessProfilesScreen(
     profiles: List<ProcessProfile>,
     activeId: String?,
-    onImport: (android.net.Uri) -> Unit,
+    onImport: (List<android.net.Uri>) -> Unit,
     onSetActive: (String?) -> Unit,
     onRename: (id: String, name: String) -> Unit,
     onDelete: (id: String) -> Unit,
@@ -42,11 +42,11 @@ fun ProcessProfilesScreen(
     var deletingId by remember { mutableStateOf<String?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         try {
-            onImport(uri)
+            onImport(uris)
         } catch (e: Exception) {
             importError = e.message ?: "Import failed"
         }
@@ -119,7 +119,7 @@ fun ProcessProfilesScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Import profile")
+                        Text("Import profiles")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -141,7 +141,7 @@ fun ProcessProfilesScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Tap the folder icon to import an OrcaSlicer .orca_process / .json file",
+                        "Select JSON files, ZIP archives, or Orca preset bundles",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
                     )
