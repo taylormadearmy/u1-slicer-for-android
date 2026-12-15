@@ -583,7 +583,7 @@ class ProfileEmbedder(private val context: Context) {
         val configIni = serializeConfig(resolvedConfig + ("snapmaker_authored_profile" to "1"))
 
         ZipFile(inputFile).use { srcZip ->
-            ZipOutputStream(FileOutputStream(outputFile)).use { destZip ->
+            writeEmbeddedZip(outputFile) { destZip ->
                 var wroteModelSettings = false
                 // Sub-plan #2d: when plateId is supplied and we strip unreferenced
                 // resource <object> blocks from the main model, capture the set of
@@ -858,137 +858,6 @@ class ProfileEmbedder(private val context: Context) {
     }
 
     /**
-     * Stream-clean a large component .model ZIP entry to avoid OOM.
-     * Uses line-by-line processing with fast-path for mesh data lines
-     * (99.9%+ of lines are <vertex>/<triangle> with no Bambu attributes).
-     * Writes to temp file → computes CRC → writes STORED to ZIP.
-     */
-    private fun streamCleanEntry(
-        srcZip: ZipFile, srcEntry: ZipEntry, destZip: ZipOutputStream, hasPaintData: Boolean
-    ) {
-        val t0 = System.currentTimeMillis()
-        val tempFile = java.io.File.createTempFile("streamClean", ".tmp")
-        try {
-            val crc = java.util.zip.CRC32()
-            tempFile.outputStream().use { fos ->
-                val checkedOut = java.util.zip.CheckedOutputStream(fos, crc)
-                val bufferedOut = java.io.BufferedOutputStream(checkedOut, 65536)
-                
-                val pUuidRegex = Regex("""\s+p:UUID="[^"]*"""")
-                val reqExtRegex = Regex("""\s+requiredextensions="[^"]*"""")
-                val bambuNsRegex = Regex("""\s+xmlns:BambuStudio="[^"]*"""")
-                val slic3rNsRegex = Regex("""\s+xmlns:slic3rpe="[^"]*"""")
-                val metadataRegex = Regex("""[ \t]*<metadata name="[^"]*"(?:>[^<]*</metadata>|[^/]*/>) *\r?\n?""")
-                
-                srcZip.getInputStream(srcEntry).use { input ->
-                    val buffer = ByteArray(32768)
-                    var head = 0
-                    var tail = 0
-                    val lineBuf = java.io.ByteArrayOutputStream(256)
-                    
-                    while (true) {
-                        lineBuf.reset()
-                        var foundNewline = false
-                        while (!foundNewline) {
-                            if (head >= tail) {
-                                tail = input.read(buffer)
-                                head = 0
-                                if (tail < 0) break
-                            }
-                            var i = head
-                            while (i < tail) {
-                                if (buffer[i] == '\n'.code.toByte()) {
-                                    lineBuf.write(buffer, head, i - head + 1)
-                                    head = i + 1
-                                    foundNewline = true
-                                    break
-                                }
-                                i++
-                            }
-                            if (!foundNewline) {
-                                lineBuf.write(buffer, head, tail - head)
-                                head = tail
-                            }
-                        }
-                        
-                        val lineBytes = lineBuf.toByteArray()
-                        if (lineBytes.isEmpty()) break
-                        
-                        var firstNonSpace = 0
-                        while (firstNonSpace < lineBytes.size && lineBytes[firstNonSpace] <= 32.toByte()) {
-                            firstNonSpace++
-                        }
-                        
-                        var isGeometry = false
-                        if (firstNonSpace + 1 < lineBytes.size && lineBytes[firstNonSpace] == '<'.code.toByte()) {
-                            val c = lineBytes[firstNonSpace + 1].toInt().toChar()
-                            if (c == 'v' || c == 't' || c == '/') {
-                                isGeometry = true
-                            }
-                        }
-                        
-                        if (isGeometry) {
-                            bufferedOut.write(lineBytes)
-                            continue
-                        }
-                        
-                        // Slow path: convert to string to clean attributes
-                        val lineStr = String(lineBytes, Charsets.UTF_8)
-                        val hasMmu = hasPaintData && lineStr.contains("slic3rpe:mmu_segmentation")
-                        if (!lineStr.contains("p:UUID") && !lineStr.contains("requiredextensions") &&
-                            !lineStr.contains("xmlns:BambuStudio") && !lineStr.contains("<metadata") &&
-                            !lineStr.contains("type=\"other\"") && !lineStr.contains("xmlns:slic3rpe") &&
-                            !hasMmu) {
-                            bufferedOut.write(lineBytes)
-                            continue
-                        }
-                        
-                        var cleaned = lineStr
-                        if (hasMmu) cleaned = cleaned.replace("slic3rpe:mmu_segmentation=", "paint_color=")
-                        cleaned = cleaned.replace(pUuidRegex, "")
-                        cleaned = cleaned.replace(reqExtRegex, "")
-                        cleaned = cleaned.replace(bambuNsRegex, "")
-                        cleaned = cleaned.replace(slic3rNsRegex, "")
-                        cleaned = cleaned.replace(metadataRegex, "")
-                        cleaned = cleaned.replace("""type="other"""", """type="model"""")
-                        if (cleaned.isNotBlank()) {
-                            bufferedOut.write(cleaned.toByteArray(Charsets.UTF_8))
-                            if (!cleaned.endsWith("\n")) {
-                                bufferedOut.write("\n".toByteArray(Charsets.UTF_8))
-                            }
-                        }
-                    }
-                }
-                bufferedOut.flush()
-            }
-            
-            val t1 = System.currentTimeMillis()
-            Log.i(TAG, "streamCleanEntry write temp file took ${t1 - t0}ms")
-
-            val entry = ZipEntry(srcEntry.name)
-            entry.method = ZipEntry.STORED
-            entry.size = tempFile.length()
-            entry.compressedSize = tempFile.length()
-            entry.crc = crc.value
-            destZip.putNextEntry(entry)
-            
-            tempFile.inputStream().use { input ->
-                val buf = ByteArray(32768)
-                var n: Int
-                while (input.read(buf).also { n = it } >= 0) {
-                    destZip.write(buf, 0, n)
-                }
-            }
-            destZip.closeEntry()
-            val t2 = System.currentTimeMillis()
-            Log.i(TAG, "streamCleanEntry write dest zip took ${t2 - t1}ms")
-            Log.i(TAG, "Stream-cleaned ${srcEntry.name} via temp file using STORED (size=${tempFile.length()})")
-        } finally {
-            tempFile.delete()
-        }
-    }
-
-    /**
      * Raw-copy a ZIP entry without decompressing/recompressing.
      * For STORED entries, copies bytes directly. For DEFLATED entries,
      * decompresses and writes as STORED (3MF spec requires STORED).
@@ -1017,4 +886,139 @@ class ProfileEmbedder(private val context: Context) {
         }
     }
 
+}
+
+
+/** Remove incomplete archives on write or close failure, including ENOSPC. */
+internal fun writeEmbeddedZip(
+    file: File,
+    open: (File) -> java.io.OutputStream = { FileOutputStream(it) },
+    write: (ZipOutputStream) -> Unit
+) {
+    val output = open(file)
+    try {
+        // ZIP finalization can itself fail before closing the underlying file.
+        output.use { ZipOutputStream(it).use(write) }
+    } catch (failure: Throwable) {
+        file.delete()
+        throw failure
+    }
+}
+
+// STORED needs size and CRC before the header. Replay the open ZIP entry so cache
+// eviction cannot remove an intermediate file and no second disk copy is needed.
+internal fun streamCleanEntry(
+    srcZip: ZipFile, srcEntry: ZipEntry, destZip: ZipOutputStream, hasPaintData: Boolean
+) {
+    fun clean(output: java.io.OutputStream) {
+        val bufferedOut = output.buffered(65536)
+        val pUuidRegex = Regex("""\s+p:UUID="[^"]*"""")
+        val reqExtRegex = Regex("""\s+requiredextensions="[^"]*"""")
+        val bambuNsRegex = Regex("""\s+xmlns:BambuStudio="[^"]*"""")
+        val slic3rNsRegex = Regex("""\s+xmlns:slic3rpe="[^"]*"""")
+        val metadataRegex = Regex("""[ \t]*<metadata name="[^"]*"(?:>[^<]*</metadata>|[^/]*/>) *\r?\n?""")
+
+        srcZip.getInputStream(srcEntry).use { input ->
+            val buffer = ByteArray(32768)
+            var head = 0
+            var tail = 0
+            val lineBuf = java.io.ByteArrayOutputStream(256)
+
+            while (true) {
+                lineBuf.reset()
+                var foundNewline = false
+                while (!foundNewline) {
+                    if (head >= tail) {
+                        tail = input.read(buffer)
+                        head = 0
+                        if (tail < 0) break
+                    }
+                    var i = head
+                    while (i < tail) {
+                        if (buffer[i] == '\n'.code.toByte()) {
+                            lineBuf.write(buffer, head, i - head + 1)
+                            head = i + 1
+                            foundNewline = true
+                            break
+                        }
+                        i++
+                    }
+                    if (!foundNewline) {
+                        lineBuf.write(buffer, head, tail - head)
+                        head = tail
+                    }
+                }
+
+                val lineBytes = lineBuf.toByteArray()
+                if (lineBytes.isEmpty()) break
+
+                var firstNonSpace = 0
+                while (firstNonSpace < lineBytes.size && lineBytes[firstNonSpace] <= 32.toByte()) {
+                    firstNonSpace++
+                }
+
+                var isGeometry = false
+                if (firstNonSpace + 1 < lineBytes.size && lineBytes[firstNonSpace] == '<'.code.toByte()) {
+                    val c = lineBytes[firstNonSpace + 1].toInt().toChar()
+                    if (c == 'v' || c == 't' || c == '/') {
+                        isGeometry = true
+                    }
+                }
+
+                if (isGeometry) {
+                    bufferedOut.write(lineBytes)
+                    continue
+                }
+
+                // Slow path: convert to string to clean attributes
+                val lineStr = String(lineBytes, Charsets.UTF_8)
+                val hasMmu = hasPaintData && lineStr.contains("slic3rpe:mmu_segmentation")
+                if (!lineStr.contains("p:UUID") && !lineStr.contains("requiredextensions") &&
+                    !lineStr.contains("xmlns:BambuStudio") && !lineStr.contains("<metadata") &&
+                    !lineStr.contains("type=\"other\"") && !lineStr.contains("xmlns:slic3rpe") &&
+                    !hasMmu) {
+                    bufferedOut.write(lineBytes)
+                    continue
+                }
+
+                var cleaned = lineStr
+                if (hasMmu) cleaned = cleaned.replace("slic3rpe:mmu_segmentation=", "paint_color=")
+                cleaned = cleaned.replace(pUuidRegex, "")
+                cleaned = cleaned.replace(reqExtRegex, "")
+                cleaned = cleaned.replace(bambuNsRegex, "")
+                cleaned = cleaned.replace(slic3rNsRegex, "")
+                cleaned = cleaned.replace(metadataRegex, "")
+                cleaned = cleaned.replace("""type="other"""", """type="model"""")
+                if (cleaned.isNotBlank()) {
+                    bufferedOut.write(cleaned.toByteArray(Charsets.UTF_8))
+                    if (!cleaned.endsWith("\n")) {
+                        bufferedOut.write("\n".toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        }
+        bufferedOut.flush()
+    }
+
+    val checksum = CRC32()
+    var length = 0L
+    clean(object : java.io.OutputStream() {
+        override fun write(b: Int) {
+            checksum.update(b)
+            length++
+        }
+
+        override fun write(bytes: ByteArray, off: Int, len: Int) {
+            checksum.update(bytes, off, len)
+            length += len
+        }
+    })
+    destZip.putNextEntry(ZipEntry(srcEntry.name).apply {
+        method = ZipEntry.STORED
+        size = length
+        compressedSize = length
+        crc = checksum.value
+    })
+    clean(destZip)
+    destZip.closeEntry()
 }

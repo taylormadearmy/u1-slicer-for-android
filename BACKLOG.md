@@ -4,10 +4,11 @@ Open bugs, features, and investigations. Everything else is done — see git log
 
 ## Open Bugs
 
-### Model loading reliability
+### Model loading and preset inheritance - fixed in the v5.0.15 candidate
 
-- Android 17 denied foreground promotion in LongOpService.onStartCommand while loading Foldy coaster in the background. This differs from the startup timeout in #158.
-- F1 calendar lost a streamClean temporary file while loading with 41 MiB free. Check cache eviction and handling of insufficient space. Both scenarios passed isolated retries.
+- LongOpService handles Android 17 foreground promotion denial while keeping the startup watchdog fix for #158.
+- Large model entries now stream directly into the output ZIP after a size and checksum pass. Failed writes clean up incomplete archives. Foldy coaster and F1 calendar passed in the full device batch.
+- Custom filament parents with multi-word names resolve in either selection order. Verified on the Pixel with separate parent and child JSON files.
 
 ### Imported support settings and virtual interface tools - FIXED, RELEASED v5.0.14
 

@@ -6,8 +6,8 @@ Native Android slicer for the **Snapmaker U1** and supported rectangular-bed FDM
 
 Built with Kotlin, Jetpack Compose, and OrcaSlicer's C++ engine via JNI — no server required, everything runs on-device.
 
-Current release: [`v5.0.11`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.11) (`versionCode 511`)
-v5.0.11 fixes single-filament source remapping for generic single-nozzle machines. The isolated v5.0.7-rc1 release was withdrawn; its tag is reserved and must not be reused.
+Current release: [`v5.0.14`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.14) (`versionCode 514`)
+v5.0.14 adds batch preset imports and collapsible filament cards, and preserves colours when adding a plate. The isolated v5.0.7-rc1 release was withdrawn; its tag is reserved and must not be reused.
 
 **This has been fully "vibe" coded using AI. A lot of effort has gone into adding as many unit, instrumented and manaual e2e tests as as possible which are run before every release, but use at your own risk.**
 
@@ -114,11 +114,11 @@ The native `.so` is pre-built and committed to `app/src/main/jniLibs/arm64-v8a/`
 ## Testing
 
 ```bash
-./gradlew testDebugUnitTest              # 2423 JVM unit tests
+./gradlew testDebugUnitTest              # 2428 JVM unit tests
 ./gradlew connectedDebugAndroidTest      # 581 independent device tests (ARM64 required)
 ```
 
-**3015 total tests** covering G-code parsing/validation, feature-type tagging, 3MF sanitization, STL parsing, U1 and Bambu slicing integration, imported-profile preservation, printer protocols, Room DAOs, placement layout, native paint-state decoding, multi-plate canonical filament lists, ColorMix top-surface mixing, and more. There are 2423 JVM tests and 592 device tests. The default device run includes 581 tests; another 11 require upgrade or mock-host fixtures.
+**3020 total tests** covering G-code parsing/validation, feature-type tagging, 3MF sanitization, STL parsing, U1 and Bambu slicing integration, imported-profile preservation, printer protocols, Room DAOs, placement layout, native paint-state decoding, multi-plate canonical filament lists, ColorMix top-surface mixing, and more. There are 2428 JVM tests and 592 device tests. The default device run includes 581 tests; another 11 require upgrade or mock-host fixtures.
 
 Instrumented tests use [Android Test Orchestrator](https://developer.android.com/training/testing/instrumented-tests/androidx-test-libraries/runner#use-android) to run each test in its own process — prevents native memory accumulation across slicing tests.
 

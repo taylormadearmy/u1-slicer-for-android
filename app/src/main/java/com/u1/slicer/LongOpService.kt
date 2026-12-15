@@ -48,14 +48,19 @@ class LongOpService : Service() {
         // a stop / empty command arriving as the start crashed the app with
         // ForegroundServiceDidNotStartInTimeException under rapid start/stop churn
         // (more likely on a hot / busy phone). Promote first on every path, then stop.
-        if (action == ACTION_STOP || stage.isNullOrBlank()) {
-            startForeground(NOTIFICATION_ID, buildNotification(stage ?: "Working", 0))
+        val stopping = action == ACTION_STOP || stage.isNullOrBlank()
+        val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
+        val notification = buildNotification(stage ?: "Working", progress)
+        val shouldStop = promoteOrStop(
+            stopping,
+            promote = { startForeground(NOTIFICATION_ID, notification) },
+            isDenied = { Build.VERSION.SDK_INT >= 31 && it is android.app.ForegroundServiceStartNotAllowedException },
+            onDenied = { Log.w(TAG, "Foreground promotion denied for $action", it) }
+        )
+        if (shouldStop) {
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
+            stopSelfResult(startId)
         }
-        val progress = intent.getIntExtra(EXTRA_PROGRESS, 0)
-        startForeground(NOTIFICATION_ID, buildNotification(stage, progress))
         return START_NOT_STICKY
     }
 
@@ -97,6 +102,21 @@ class LongOpService : Service() {
     }
 
     companion object {
+        // Android can revoke eligibility between dispatch and service delivery.
+        internal inline fun promoteOrStop(
+            stopping: Boolean,
+            promote: () -> Unit,
+            isDenied: (IllegalStateException) -> Boolean,
+            onDenied: (IllegalStateException) -> Unit
+        ): Boolean = try {
+            promote()
+            stopping
+        } catch (e: IllegalStateException) {
+            if (!isDenied(e)) throw e
+            onDenied(e)
+            true
+        }
+
         private const val TAG = "LongOpService"
         private const val CHANNEL_ID = "long_op_progress"
         private const val NOTIFICATION_ID = 1

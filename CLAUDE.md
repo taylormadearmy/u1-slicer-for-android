@@ -3,7 +3,7 @@
 Android app wrapping **Snapmaker Orca 2.2.4** (OrcaSlicer fork) for Snapmaker U1 (270×270×270mm, 4 extruders).
 Kotlin + Jetpack Compose + Material3 blue theme + Native C++ via JNI.
 App ID: `com.u1.slicer.orca`
-Current release: [`v5.0.11`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.11) (`versionCode 511`)
+Current release: [`v5.0.14`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.14) (`versionCode 514`)
 The withdrawn `v5.0.7-rc1` tag remains reserved.
 
 > **NEVER start a print on the user's physical printer without explicit permission.**
@@ -89,7 +89,7 @@ Public vulnerability reports should follow [`SECURITY.md`](SECURITY.md). Keep an
 ## Test
 
 ```bash
-./gradlew testDebugUnitTest                        # 2423 JVM unit tests
+./gradlew testDebugUnitTest                        # 2428 JVM unit tests
 ./gradlew connectedDebugAndroidTest                # 581 independent device tests, uses Orchestrator
 ```
 
@@ -121,7 +121,7 @@ For local device IDs and any private E2E notes, consult `E2E_TESTING.local.md` i
 
 > **NEVER weaken a test assertion to make a failing test pass.** Do not change `>= 4` to `>= 2`, rename tests to match reduced expectations, or adjust expected values downward. Tests document correct behaviour. A failing test means the code regressed — investigate the root cause and fix the code, not the test.
 
-### Unit tests (`app/src/test/`) - 2423 tests
+### Unit tests (`app/src/test/`) - 2428 tests
 
 - `machine/ProjectFilamentImporterTest.kt` (15) — resolved project imports, Standard variants, project colours, invalid temperatures, ZIP directory bounds, and temporary-file cleanup. `machine/OrcaProfileBundleImporterTest.kt` includes the supplied CoPE bundle, resolved export, and recorded Orca archive regression.
 

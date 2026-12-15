@@ -313,16 +313,16 @@ class OrcaProfileBundleImporter(
     private fun inferVendor(preset: RawPreset): String {
         preset.vendor?.takeIf { it.isNotBlank() }?.let { return it }
         preset.json.optString("vendor").takeIf { it.isNotBlank() }?.let { return it }
-        val inherited = preset.json.optString("inherits")
-        CachedOrcaProfileLookup.inferVendor(inherited, preset.type)?.let { return it }
         val candidates = listOf(
             preset.json.optString("printer_settings_id"),
             preset.json.optString("printer_model"),
             preset.json.optString("name"),
         )
-        return VendorCatalogClient.VENDOR_NAMES.firstOrNull { vendor ->
+        val fallback = VendorCatalogClient.VENDOR_NAMES.firstOrNull { vendor ->
             candidates.any { it == vendor || it.startsWith("$vendor ") }
         } ?: "Custom"
+        // A custom parent such as "QA Parent" need not start with a vendor name.
+        return vendorForParent(fallback, preset.type, preset.json.optString("inherits"))
     }
 
     private fun vendorForParent(current: String, type: OrcaProfileType, parentName: String): String {

@@ -25,6 +25,19 @@ class OrcaProfileBundleImporterTest {
     private fun source(name: String, text: String) = OrcaImportSource(name) { text.byteInputStream() }
 
     @Test
+    fun `multi-word custom filament parent resolves in either document order`() = runTest {
+        val base = source("base.json", """{"type":"filament","name":"QA Parent","instantiation":"false","filament_type":["PETG"],"hot_plate_temp":["80"]}""")
+        val child = source("child.json", """{"type":"filament","name":"QA Child","inherits":"QA Parent","nozzle_temperature":["245"]}""")
+        for (documents in listOf(listOf(child, base), listOf(base, child))) {
+            val profile = batchImporter().importAll(documents, OrcaProfileType.FILAMENT).filaments.single()
+            assertEquals("QA Child", profile.name)
+            assertEquals("PETG", profile.material)
+            assertEquals(245, profile.nozzleTemp)
+            assertEquals(80, profile.bedTemp)
+        }
+    }
+
+    @Test
     fun `multiple documents resolve a parent selected after its child`() = runTest {
         val result = batchImporter().importAll(listOf(
             source("child.json", """{"type":"filament","name":"Child","inherits":"Base","nozzle_temperature":["245"]}"""),
