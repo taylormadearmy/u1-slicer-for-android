@@ -3,7 +3,7 @@
 Android app wrapping **Snapmaker Orca 2.2.4** (OrcaSlicer fork) for Snapmaker U1 (270×270×270mm, 4 extruders).
 Kotlin + Jetpack Compose + Material3 blue theme + Native C++ via JNI.
 App ID: `com.u1.slicer.orca`
-Current release: [`v5.0.14`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.14) (`versionCode 514`)
+Current release: [`v5.0.15`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.15) (`versionCode 515`)
 The withdrawn `v5.0.7-rc1` tag remains reserved.
 
 > **NEVER start a print on the user's physical printer without explicit permission.**
