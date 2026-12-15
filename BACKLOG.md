@@ -4,12 +4,6 @@ Open bugs, features, and investigations. Everything else is done — see git log
 
 ## Open Bugs
 
-### Model loading and preset inheritance - fixed in the v5.0.15 candidate
-
-- LongOpService handles Android 17 foreground promotion denial while keeping the startup watchdog fix for #158.
-- Large model entries now stream directly into the output ZIP after a size and checksum pass. Failed writes clean up incomplete archives. Foldy coaster and F1 calendar passed in the full device batch.
-- Custom filament parents with multi-word names resolve in either selection order. Verified on the Pixel with separate parent and child JSON files.
-
 ### Imported support settings and virtual interface tools - FIXED, RELEASED v5.0.14
 
 - **Report**: `WhiteTail+Skull+Mount.3mf` loses supports when Supports is overridden. Selecting E2 PLA as the interface also produces an E10 nozzle error. The file has eight declared filaments, and the dropdown assigns synthetic filament 10 to that interface choice.
@@ -1207,6 +1201,11 @@ The following are candidate options for M5. We'll choose which to build next. Al
 - Useful for both routine Snapmaker Orca updates and the eventual FullSpectrum fork evaluation (F14)
 
 ## Closed (recent)
+
+- **[v5.0.15](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.15) (released 2026-12-15)** fixes background model loading, reduces temporary storage use and resolves multi-word custom filament parents. All 2,428 JVM tests, 35 release-native tests and 10 Smoke-7 batch checks passed. Files installation and Play Protect scans passed. Published APK SHA-256 is `67b7437cdf7ec7da2ef7ac21f189262bf096d9797438f6264da1bffc82b8a55d`.
+  - LongOpService handles Android 17 foreground promotion denial while keeping the startup watchdog fix for #158.
+  - Large model entries now stream directly into the output ZIP after a size and checksum pass. Failed writes clean up incomplete archives. Foldy coaster and F1 calendar passed in the full device batch.
+  - Custom filament parents with multi-word names resolve in either selection order. Verified on the Pixel with separate parent and child JSON files.
 
 - **[v5.0.14](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.14) (released 2026-12-14)** adds multi-select and archive preset imports, collapsible filament cards with a saved default, and fixes Prepare colours after adding a plate, file support overrides and synthetic interface tool mapping. Combined checks passed 2,423 JVM tests, 581 independent device tests and 35 release native tests. The app E2E batch passed 35 of 37 cases, with both failures passing separately. Files installation and Play Protect scans passed. Published APK SHA-256 is `02d5a12aa0cb9055fd090294c1d3e83fe7288288134550df6cdc0ea259641f63`.
 

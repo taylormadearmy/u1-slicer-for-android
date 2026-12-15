@@ -6,8 +6,8 @@ Native Android slicer for the **Snapmaker U1** and supported rectangular-bed FDM
 
 Built with Kotlin, Jetpack Compose, and OrcaSlicer's C++ engine via JNI — no server required, everything runs on-device.
 
-Current release: [`v5.0.14`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.14) (`versionCode 514`)
-v5.0.14 adds batch preset imports and collapsible filament cards, and preserves colours when adding a plate. The isolated v5.0.7-rc1 release was withdrawn; its tag is reserved and must not be reused.
+Current release: [`v5.0.15`](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.15) (`versionCode 515`)
+v5.0.15 fixes a background model-loading crash, reduces temporary storage use for large 3MF imports, and resolves custom filament parents with multi-word names. The isolated v5.0.7-rc1 release was withdrawn; its tag is reserved and must not be reused.
 
 **This has been fully "vibe" coded using AI. A lot of effort has gone into adding as many unit, instrumented and manaual e2e tests as as possible which are run before every release, but use at your own risk.**
 
