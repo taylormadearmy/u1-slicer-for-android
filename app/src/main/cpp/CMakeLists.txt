@@ -357,6 +357,11 @@ if(SLICER_BACKEND STREQUAL "orca")
         add_library(TBB::tbbmalloc INTERFACE IMPORTED)
         target_link_libraries(TBB::tbbmalloc INTERFACE tbbmalloc)
         add_subdirectory("${BUNDLED_DIR}/clipper2" clipper2 EXCLUDE_FROM_ALL)
+        # Standalone Clipper2 does not use Orca's STEP/TBB stubs. Keep its
+        # strict warning policy without injecting our compatibility header.
+        get_target_property(clipper_options Clipper2 COMPILE_OPTIONS)
+        list(FILTER clipper_options EXCLUDE REGEX "android_compat[.]h")
+        set_property(TARGET Clipper2 PROPERTY COMPILE_OPTIONS "${clipper_options}")
     else()
         set(ORCA_CLIPPER1 clipper)
         add_library(clipper STATIC

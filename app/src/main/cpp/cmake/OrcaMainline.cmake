@@ -1,5 +1,8 @@
 # Delta from the Snapmaker headless list at upstream v2.5.4. Keep explicit
 # paths so missing engine files fail generation instead of silently dropping out.
+set_property(SOURCE "${LIBSLIC3R_DIR}/Support/TreeSupport3D.cpp"
+    APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
 list(REMOVE_ITEM LIBSLIC3R_CORE_SOURCES
     ${LIBSLIC3R_DIR}/FilamentHotBedNozzleRules.cpp
     ${LIBSLIC3R_DIR}/GCode/PostProcessor.cpp
@@ -12,6 +15,8 @@ list(REMOVE_ITEM LIBSLIC3R_CORE_SOURCES
 # Assimp/Draco importers, OpenCV texture processing and SLA hollowing.
 list(APPEND LIBSLIC3R_CORE_SOURCES
     ${PRUSA_DIR}/src/slic3r/Utils/ColorSpaceConvert.cpp
+    # Android compiles only the project's texture metadata codec.
+    ${LIBSLIC3R_DIR}/TextureDisplacement.cpp
     ${LIBSLIC3R_DIR}/BeltBrim.cpp
     ${LIBSLIC3R_DIR}/BeltGCode.cpp
     ${LIBSLIC3R_DIR}/BeltPurge.cpp
