@@ -100,7 +100,18 @@ def main():
     if args.build:
         cache = args.build / "CMakeCache.txt"
         record["cache_sha256"] = sha(cache)
-        record["ninja_sha256"] = sha(args.build / "build.ninja")
+        ninja = args.build / "build.ninja"
+        record["ninja_sha256"] = sha(ninja)
+        # Android's toolchain can leave the Release cache entry empty while
+        # adding optimization flags directly to the generated compile rules.
+        record["compile_flags"] = sorted(set(re.findall(
+            r"^  FLAGS = (.+)$", ninja.read_text("utf8"), re.M)))
+        compiler_files = list((args.build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"))
+        if len(compiler_files) != 1:
+            raise ValueError("expected a single compiler configuration in a clean build directory")
+        record["compiler"] = dict(re.findall(
+            r'^set\(CMAKE_CXX_COMPILER_(ID|VERSION) "([^"]+)"\)',
+            compiler_files[0].read_text("utf8"), re.M))
         record["flags"] = dict(re.findall(
             r"^(ANDROID_ABI|ANDROID_PLATFORM|ANDROID_STL|CMAKE_BUILD_TYPE|CMAKE_TOOLCHAIN_FILE|"
             r"CMAKE_CXX_FLAGS_RELEASE|SLICER_BACKEND):[^=]+=(.*)$", cache.read_text("utf8"), re.M))

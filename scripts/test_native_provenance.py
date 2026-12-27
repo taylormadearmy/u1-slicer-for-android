@@ -34,7 +34,10 @@ class ProvenanceTests(unittest.TestCase):
         output = self.root / "report.json"
         header = self.root / "engine.h"
         (self.root / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n")
-        (self.root / "build.ninja").write_text("build")
+        (self.root / "build.ninja").write_text("build\n  FLAGS = -O3 -DNDEBUG\n")
+        compiler = self.root / "CMakeFiles/3.22/CMakeCXXCompiler.cmake"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_text('set(CMAKE_CXX_COMPILER_ID "Clang")\nset(CMAKE_CXX_COMPILER_VERSION "17.0.2")')
         args = ["script", "--root", str(self.root), "--output", str(output),
                 "--header", str(header), "--build", str(self.root)]
         with patch("sys.argv", args), patch.object(provenance, "git", side_effect=[
@@ -46,6 +49,8 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual("v2.2.4", report["catalogue"])
         self.assertEqual("01.10.01.50", report["SLIC3R_VERSION"])
         self.assertEqual("Release", report["flags"]["CMAKE_BUILD_TYPE"])
+        self.assertEqual(["-O3 -DNDEBUG"], report["compile_flags"])
+        self.assertEqual({"ID": "Clang", "VERSION": "17.0.2"}, report["compiler"])
         self.assertEqual("Snapmaker Orca 2.4.3 (Android ARM64, cccccccccccc/aaaaaaaaaaaa, dirty)",
                          report["runtime"])
         self.assertIn(json.dumps(report["runtime"]), header.read_text())
