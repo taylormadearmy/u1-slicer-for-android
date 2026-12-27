@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -34,6 +35,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -53,10 +57,19 @@ fun PrinterWizardScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val scope = rememberCoroutineScope()
-    var nickname by remember(state.selectedVariant) {
-        mutableStateOf(state.selectedVariant?.profile?.displayName.orEmpty())
+    val steps = rememberSaveableStateHolder()
+    val back = { if (state.step == PrinterWizardStep.VENDOR) onDismiss() else viewModel.back() }
+    val draftKey = state.selectedVariant?.sourcePath
+    var previousVariant by rememberSaveable { mutableStateOf<String?>(null) }
+    var nickname by rememberSaveable { mutableStateOf("") }
+    var address by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(draftKey) {
+        if (draftKey != null && previousVariant != draftKey) {
+            previousVariant = draftKey
+            nickname = state.selectedVariant?.profile?.displayName.orEmpty()
+            address = ""
+        }
     }
-    var address by remember(state.selectedVariant) { mutableStateOf("") }
     var apiKey by remember(state.selectedVariant) { mutableStateOf("") }
     var username by remember(state.selectedVariant) { mutableStateOf("") }
     var password by remember(state.selectedVariant) { mutableStateOf("") }
@@ -67,12 +80,12 @@ fun PrinterWizardScreen(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!state.busy) onDismiss() },
+        onDismissRequest = { if (!state.busy) back() },
         title = { Text(wizardTitle(state.step)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Profiles come from OrcaSlicer ${VendorCatalogClient.ORCA_PROFILE_TAG}.",
+                    "Step ${state.step.ordinal + 1} of 4 · OrcaSlicer ${VendorCatalogClient.ORCA_PROFILE_TAG}",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 state.errorMessage?.let { error ->
@@ -81,11 +94,15 @@ fun PrinterWizardScreen(
                 if (state.busy) {
                     CircularProgressIndicator(modifier = Modifier.padding(16.dp))
                 } else when (state.step) {
-                    PrinterWizardStep.VENDOR -> WizardList(state.vendors) { vendor ->
-                        scope.launch { viewModel.selectVendor(vendor) }
+                    PrinterWizardStep.VENDOR -> steps.SaveableStateProvider("vendors") {
+                        WizardList(state.vendors) { vendor ->
+                            scope.launch { viewModel.selectVendor(vendor) }
+                        }
                     }
-                    PrinterWizardStep.MODEL -> WizardList(state.models, { it.name }) { model ->
-                        scope.launch { viewModel.selectModel(model) }
+                    PrinterWizardStep.MODEL -> steps.SaveableStateProvider("models-${state.selectedVendor}") {
+                        WizardList(state.models, { it.name }) { model ->
+                            scope.launch { viewModel.selectModel(model) }
+                        }
                     }
                     PrinterWizardStep.VARIANT -> WizardList(
                         values = state.variants,
@@ -159,6 +176,7 @@ fun PrinterWizardScreen(
                             if (hostType == HostType.OCTOPRINT || hostType == HostType.PRUSALINK) {
                                 OutlinedTextField(
                                     value = apiKey,
+                                    visualTransformation = PasswordVisualTransformation(),
                                     onValueChange = { apiKey = it },
                                     label = { Text("API key (optional)") },
                                     singleLine = true,
@@ -175,6 +193,7 @@ fun PrinterWizardScreen(
                                 )
                                 OutlinedTextField(
                                     value = password,
+                                    visualTransformation = PasswordVisualTransformation(),
                                     onValueChange = { password = it },
                                     label = { Text("Password (optional)") },
                                     singleLine = true,
@@ -205,12 +224,18 @@ fun PrinterWizardScreen(
         dismissButton = {
             TextButton(
                 enabled = !state.busy,
-                onClick = {
-                    if (state.step == PrinterWizardStep.VENDOR) onDismiss() else viewModel.back()
-                },
+                onClick = back,
             ) { Text(if (state.step == PrinterWizardStep.VENDOR) "Cancel" else "Back") }
         },
     )
+}
+
+internal fun <T> filterCatalogue(values: List<T>, query: String, label: (T) -> String): List<T> {
+    val terms = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+    return if (terms.isEmpty()) values else values.filter { item ->
+        val name = label(item)
+        terms.all { name.contains(it, ignoreCase = true) }
+    }
 }
 
 @Composable
@@ -220,11 +245,29 @@ private fun <T> WizardList(
     key: (T) -> Any = { label(it) },
     onClick: (T) -> Unit,
 ) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val scroll = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val filtered = filterCatalogue(values, query, label)
+    if (values.size > 5 || query.isNotEmpty()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = {
+                query = it
+                scope.launch { scroll.scrollToItem(0) }
+            },
+            label = { Text("Search catalogue") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    if (filtered.isEmpty() && query.isNotBlank()) Text("No matches. Try a shorter name.")
     LazyColumn(
+        state = scroll,
         modifier = Modifier.heightIn(max = 420.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(values, key = key) { item ->
+        items(filtered, key = key) { item ->
             OutlinedButton(onClick = { onClick(item) }, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

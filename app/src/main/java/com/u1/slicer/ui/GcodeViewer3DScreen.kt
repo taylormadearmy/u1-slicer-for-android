@@ -195,6 +195,18 @@ fun GcodeViewer3DScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+                if (!isLoading) {
+                    Box(Modifier.align(Alignment.BottomCenter)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))) {
+                        PreviewLayers(minLayer, maxLayer, displayLayerCount, gcodeLayerCount,
+                            parsedGcode.isPreviewSimplified) { lo, hi ->
+                            minLayer = lo
+                            maxLayer = hi
+                            viewerView?.setLayerRange(lo, hi)
+                            onLayerRangeChange(lo, hi)
+                        }
+                    }
+                }
                 if (isLoading) {
                     Box(
                         modifier = Modifier
@@ -246,7 +258,7 @@ fun GcodeViewer3DScreen(
                             onValueChange = { range ->
                                 minLayer = range.start.roundToInt()
                                 maxLayer = range.endInclusive.roundToInt()
-                                viewerView?.setLayerRange(minLayer, maxLayer)
+                                if (!isLoading) viewerView?.setLayerRange(minLayer, maxLayer)
                                 // B129: persist to the ViewModel so the position
                                 // survives leaving the preview to move/rotate.
                                 onLayerRangeChange(minLayer, maxLayer)

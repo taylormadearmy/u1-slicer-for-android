@@ -1,17 +1,74 @@
 package com.u1.slicer.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.u1.slicer.PreviewEmptyState
+import com.u1.slicer.PreparePanes
 import com.u1.slicer.data.SliceJob
+import com.u1.slicer.machine.PrinterWizardViewModel
+import com.u1.slicer.machine.VendorCatalogEntry
+import com.u1.slicer.machine.VendorCatalogIndex
+import com.u1.slicer.ui.machine.PrinterWizardScreen
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 class V6WorkspaceTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun directLayerSelectionValidatesBeforeApplying() {
+        var applied: Pair<Int, Int>? = null
+        compose.setContent {
+            MaterialTheme { PreviewLayers(0, 99, 100, 100, true) { lo, hi -> applied = lo to hi } }
+        }
+        compose.onNodeWithText("Simplified preview", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Layers 1–100 of 100").performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("40")
+        compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("30")
+        compose.onNodeWithText("Show layers").assertIsNotEnabled()
+        compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("45")
+        compose.onNodeWithText("Show layers").performClick()
+        compose.runOnIdle { assertEquals(39 to 44, applied) }
+    }
+
+    @Test fun catalogueBackRestoresManufacturerQuery() {
+        val wizard = PrinterWizardViewModel(
+            vendorNames = List(10) { "Vendor $it" },
+            fetchIndex = { VendorCatalogIndex(it, "1", listOf(VendorCatalogEntry("Model A", "a")), emptyList()) },
+            resolveMachine = { _, _ -> error("Unexpected profile download") },
+            validate = { error("Unexpected validation") },
+            save = { _, _, _ -> error("Unexpected save") }
+        )
+        compose.setContent { MaterialTheme { PrinterWizardScreen(wizard) {} } }
+        compose.onNode(hasSetTextAction()).performTextInput("vendor 8")
+        compose.onNodeWithText("Vendor 8").performClick()
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("Model A").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Vendor 8").assertIsDisplayed()
+        compose.onNodeWithText("Vendor 1").assertDoesNotExist()
+    }
+
+    @Test fun phoneInspectorCanCollapseWithoutLosingSelection() {
+        var done = false
+        compose.setContent {
+            MaterialTheme {
+                PreparePanes("Plate.3mf", "Right ear", 1, { done = true },
+                    viewer = { Text("Bed") }, inspector = { Text("Transform tools") })
+            }
+        }
+        compose.onNodeWithContentDescription("Collapse inspector").performClick()
+        compose.onNodeWithText("Bed").assertIsDisplayed()
+        compose.onNodeWithText("Right ear").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Show inspector").performClick()
+        compose.onNodeWithText("Transform tools").assertIsDisplayed()
+        compose.onNodeWithText("Done").performClick()
+        compose.runOnIdle { assertEquals(true, done) }
+    }
 
     @Test fun suggestionsOnlySaveOnCreate() {
         val saved = mutableListOf<Pair<List<Int>, List<Int>>>()

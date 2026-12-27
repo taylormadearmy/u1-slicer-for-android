@@ -2954,17 +2954,6 @@ fun PreviewScreen(
                     )
                 }
                 is SlicerViewModel.SlicerState.SliceComplete -> {
-                    // B52: inform user when G-code preview is stride-sampled
-                    if (parsedGcode?.isPreviewSimplified == true) {
-                        val ctx = LocalContext.current
-                        LaunchedEffect(parsedGcode) {
-                            android.widget.Toast.makeText(
-                                ctx,
-                                "Large G-code \u2014 preview simplified",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
                     // Inline 3D G-code preview (auto-downsampled for large models)
                     if (parsedGcode != null && parsedGcode!!.layers.isNotEmpty()) {
                         // key() forces Compose to discard and recreate InlineGcodePreview when
@@ -6596,6 +6585,7 @@ private fun PrepareMixSlotRow(
 // from the first extruder preset when detectedColors is empty, so both STL and
 // 3MF now share one Filaments card.
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun InlineGcodePreview(
     parsedGcode: com.u1.slicer.gcode.ParsedGcode,
@@ -6630,13 +6620,15 @@ fun InlineGcodePreview(
     val gcodeLayerCount = parsedGcode.layers.size
     // Use slicer's totalLayers for display (correct print layers), fall back to parsed count
     val displayLayerCount = if (slicerLayerCount > 0) slicerLayerCount else gcodeLayerCount
-    // B129: seed from the saved range (preserved across navigation), clamped to
-    // this slice's layer count. The inline viewer only exposes the top of the
-    // range (min fixed at 0), so it reads/writes the max.
-    var maxLayer by remember(parsedGcode) {
-        mutableIntStateOf(
-            com.u1.slicer.ui.resolveInitialLayerRange(initialLayerRange, gcodeLayerCount).second
-        )
+    val initialRange = remember(parsedGcode, initialLayerRange) {
+        com.u1.slicer.ui.resolveInitialLayerRange(initialLayerRange, gcodeLayerCount)
+    }
+    var minLayer by remember(parsedGcode, initialRange) { mutableIntStateOf(initialRange.first) }
+    var maxLayer by remember(parsedGcode, initialRange) { mutableIntStateOf(initialRange.second) }
+    val changeRange: (Int, Int) -> Unit = { lo, hi ->
+        minLayer = lo
+        maxLayer = hi
+        onLayerRangeChange(lo, hi)
     }
     // B143: 1-based mapping so the slider's top position reads N/N, not N-1/N.
     val displayLayer =
@@ -6677,9 +6669,9 @@ fun InlineGcodePreview(
     // synchronously after setGcode raced the GL upload and crashed the renderer
     // (totalLayers still 0). A fresh slice seeds maxLayer to the top so this is a
     // no-op; a position restored across navigation re-applies here.
-    LaunchedEffect(viewerLoading, maxLayer, gcodeLayerCount) {
-        if (!viewerLoading && maxLayer in 0 until (gcodeLayerCount - 1)) {
-            viewerView?.setLayerRange(0, maxLayer)
+    LaunchedEffect(viewerLoading, minLayer, maxLayer, gcodeLayerCount) {
+        if (!viewerLoading && gcodeLayerCount > 0) {
+            viewerView?.setLayerRange(minLayer, maxLayer)
             viewerView?.requestRender()
         }
     }
@@ -6766,52 +6758,17 @@ fun InlineGcodePreview(
                     )
                 }
             }
+            com.u1.slicer.ui.PreviewLayers(
+                minLayer, maxLayer, displayLayerCount, gcodeLayerCount,
+                parsedGcode.isPreviewSimplified, changeRange
+            )
             if (gcodeLayerCount > 1) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "Layer 1",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "Layer $displayLayer/$displayLayerCount",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            "Layer $displayLayerCount",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Slider(
-                            value = maxLayer.toFloat(),
-                            onValueChange = { v ->
-                                maxLayer = v.roundToInt()
-                                viewerView?.setLayerRange(0, maxLayer)
-                                // B129: persist so the position survives leaving
-                                // the Preview tab to move/rotate the model.
-                                onLayerRangeChange(0, maxLayer)
-                            },
-                            valueRange = 0f..(gcodeLayerCount - 1).toFloat(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
+                RangeSlider(
+                    value = minLayer.toFloat()..maxLayer.toFloat(),
+                    onValueChange = { changeRange(it.start.roundToInt(), it.endInclusive.roundToInt()) },
+                    valueRange = 0f..(gcodeLayerCount - 1).toFloat(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                )
             }
         }
     }
