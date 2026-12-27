@@ -2,12 +2,19 @@ package com.u1.slicer.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.u1.slicer.PreviewEmptyState
 import com.u1.slicer.PreparePanes
 import com.u1.slicer.data.SliceJob
+import com.u1.slicer.data.SlicingOverrides
+import com.u1.slicer.data.OverrideMode
+import com.u1.slicer.data.OverrideValue
 import com.u1.slicer.machine.PrinterWizardViewModel
 import com.u1.slicer.machine.VendorCatalogEntry
 import com.u1.slicer.machine.VendorCatalogIndex
@@ -18,6 +25,47 @@ import org.junit.Test
 
 class V6WorkspaceTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun settingsDraftOnlyCommitsValidInputOnApply() {
+        val updates = mutableListOf<SlicingOverrides>()
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SlicingOverridesAccordion(SlicingOverrides(), { updates.add(it) })
+                }
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("layer height")
+        compose.onNodeWithText("Layer Height").performScrollTo().performClick()
+        compose.onNodeWithText("Override").performClick()
+        val draft = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+        draft.performTextReplacement("0,")
+        compose.onNodeWithText("Apply").assertIsNotEnabled()
+        draft.performTextReplacement("0,16")
+        compose.runOnIdle { assertEquals(0, updates.size) }
+        compose.onNodeWithText("Apply").performClick()
+        compose.runOnIdle { assertEquals(OverrideValue(OverrideMode.OVERRIDE, 0.16f), updates.single().layerHeight) }
+    }
+
+    @Test fun resetRequiresConfirmationAndKeepsCalibrationChoice() {
+        val updates = mutableListOf<SlicingOverrides>()
+        val original = SlicingOverrides(layerHeight = OverrideValue(OverrideMode.OVERRIDE, 0.16f),
+            flowCalibration = false)
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SlicingOverridesAccordion(original, { updates.add(it) }, saveImmediately = true)
+                }
+            }
+        }
+        val reset = compose.onNodeWithText("Reset all overrides and Orca selections to File")
+        reset.performScrollTo().performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertEquals(0, updates.size) }
+        reset.performClick()
+        compose.onNodeWithText("Reset all").performClick()
+        compose.runOnIdle { assertEquals(SlicingOverrides(flowCalibration = false), updates.single()) }
+    }
 
     @Test fun directLayerSelectionValidatesBeforeApplying() {
         var applied: Pair<Int, Int>? = null

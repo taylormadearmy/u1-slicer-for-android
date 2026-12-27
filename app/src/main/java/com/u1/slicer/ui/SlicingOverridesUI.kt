@@ -337,10 +337,27 @@ fun SlicingOverridesAccordion(
     FilterChip(selected = modifiedOnly, onClick = { modifiedOnly = !modifiedOnly },
         label = { Text("Modified only ($total)") })
     if (total + orcaCount > 0) {
-        TextButton(onClick = {
-            onOverridesChange(SlicingOverrides(flowCalibration = overrides.flowCalibration))
-            modifiedOnly = false
-        }) {
+        var confirmReset by rememberSaveable { mutableStateOf(false) }
+        if (confirmReset) {
+            AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("Reset all slice settings to File?") },
+                text = {
+                    Text("This clears $total overrides and $orcaCount Orca selections, including hidden settings. " +
+                        "Flow calibration, plate and direct bed temperature stay unchanged. " +
+                        if (saveImmediately) "This applies immediately across projects." else "Save to apply across projects.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmReset = false
+                        modifiedOnly = false
+                        onOverridesChange(SlicingOverrides(flowCalibration = overrides.flowCalibration))
+                    }) { Text("Reset all") }
+                },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } }
+            )
+        }
+        TextButton(onClick = { confirmReset = true }) {
             Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Reset all overrides and Orca selections to File")
