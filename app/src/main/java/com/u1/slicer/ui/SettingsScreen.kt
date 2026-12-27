@@ -13,6 +13,8 @@ import okhttp3.Request
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -153,263 +155,6 @@ fun SettingsScreen(
         ) {
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
-            var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
-            // null = not downloading, 0f..1f = download in progress
-            var downloadProgress by remember { mutableStateOf<Float?>(null) }
-            SettingsSection("About") {
-                // Version row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Version", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                }
-
-                // GitHub / Release notes row
-                val releaseNotesUrl = (updateState as? UpdateCheckState.Available)?.releaseUrl
-                val githubRowUrl = if (!releaseNotesUrl.isNullOrEmpty()) releaseNotesUrl else GITHUB_URL
-                val githubRowLabel = if (!releaseNotesUrl.isNullOrEmpty()) "Release notes" else "GitHub"
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(githubRowUrl))
-                            )
-                        },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(githubRowLabel, style = MaterialTheme.typography.bodyMedium)
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = githubRowLabel,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                }
-
-                // MIT attribution for the bundled OpenPrintTag filament library snapshot.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/OpenPrintTag/openprinttag-database"))
-                            )
-                        },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Filament library: OpenPrintTag", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "MIT licence — bundled FFF snapshot",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
-                }
-
-                // Check for Updates row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = updateState !is UpdateCheckState.Checking) {
-                            updateState = UpdateCheckState.Checking
-                            scope.launch {
-                                val result = UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
-                                updateState = result.fold(
-                                    onSuccess = { release ->
-                                        if (release != null) UpdateCheckState.Available(release.version, release.downloadUrl, release.releaseUrl)
-                                        else UpdateCheckState.UpToDate
-                                    },
-                                    onFailure = { UpdateCheckState.Error(it.message ?: "Check failed") }
-                                )
-                            }
-                        },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Check for Updates", style = MaterialTheme.typography.bodyMedium)
-                    when (val s = updateState) {
-                        is UpdateCheckState.Idle -> Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Check for updates",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                        is UpdateCheckState.Checking -> CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp
-                        )
-                        is UpdateCheckState.UpToDate -> Text(
-                            "Up to date",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                        is UpdateCheckState.Available -> Text(
-                            "v${s.version} available",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        is UpdateCheckState.Error -> Text(
-                            "Check failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-
-                // Download row (only shown when update is available)
-                if (updateState is UpdateCheckState.Available) {
-                    val available = updateState as UpdateCheckState.Available
-                    val isDownloading = downloadProgress != null
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !isDownloading) {
-                                    scope.launch {
-                                        downloadProgress = 0f
-                                        try {
-                                            val apkFile = File(context.cacheDir, "u1-slicer-update.apk")
-                                            withContext(Dispatchers.IO) {
-                                                val client = OkHttpClient.Builder()
-                                                    .connectTimeout(30, TimeUnit.SECONDS)
-                                                    .readTimeout(120, TimeUnit.SECONDS)
-                                                    .build()
-                                                val response = client.newCall(
-                                                    Request.Builder().url(available.downloadUrl).build()
-                                                ).execute()
-                                                if (!response.isSuccessful) {
-                                                    withContext(Dispatchers.Main) {
-                                                        Toast.makeText(context, "Download failed: HTTP ${response.code}", Toast.LENGTH_LONG).show()
-                                                        downloadProgress = null
-                                                    }
-                                                    return@withContext
-                                                }
-                                                val body = response.body
-                                                if (body == null) {
-                                                    withContext(Dispatchers.Main) {
-                                                        Toast.makeText(context, "Download failed: empty response", Toast.LENGTH_LONG).show()
-                                                        downloadProgress = null
-                                                    }
-                                                    return@withContext
-                                                }
-                                                val contentLength = body.contentLength()
-                                                body.byteStream().use { input ->
-                                                    apkFile.outputStream().use { output ->
-                                                        val buffer = ByteArray(8192)
-                                                        var bytesRead = 0L
-                                                        var read: Int
-                                                        while (input.read(buffer).also { read = it } != -1) {
-                                                            output.write(buffer, 0, read)
-                                                            bytesRead += read
-                                                            if (contentLength > 0) {
-                                                                val progress = bytesRead.toFloat() / contentLength
-                                                                withContext(Dispatchers.Main) {
-                                                                    downloadProgress = progress
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (downloadProgress != null) {
-                                                // Download completed successfully — trigger install
-                                                val uri = FileProvider.getUriForFile(
-                                                    context,
-                                                    "${context.packageName}.fileprovider",
-                                                    apkFile
-                                                )
-                                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(uri, "application/vnd.android.package-archive")
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                context.startActivity(installIntent)
-                                                downloadProgress = null
-                                            }
-                                        } catch (e: Exception) {
-                                            Toast.makeText(context, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
-                                            downloadProgress = null
-                                        }
-                                    }
-                                },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                if (isDownloading) "Downloading v${available.version}…" else "Download v${available.version}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            if (isDownloading) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = "Download update",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        val progress = downloadProgress
-                        if (progress != null) {
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Buy Me a Coffee card
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(BMAC_URL))
-                            )
-                        },
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFDD00)),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("\u2615", fontSize = 22.sp)
-                        Column {
-                            Text(
-                                "Buy Me a Coffee",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color.Black
-                            )
-                            Text(
-                                "buymeacoffee.com/taylormadearmy",
-                                fontSize = 10.sp,
-                                color = Color(0xFF555555)
-                            )
-                        }
-                    }
-                }
-            }
-
             // ---- Printer ----
             SettingsSection("Printer") {
                 // F78: multi-printer list with add/edit/delete
@@ -820,6 +565,262 @@ fun SettingsScreen(
             }
 
             // ---- About ----
+            var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+            // null = not downloading, 0f..1f = download in progress
+            var downloadProgress by remember { mutableStateOf<Float?>(null) }
+            SettingsSection("About") {
+                // Version row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Version", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
+
+                // GitHub / Release notes row
+                val releaseNotesUrl = (updateState as? UpdateCheckState.Available)?.releaseUrl
+                val githubRowUrl = if (!releaseNotesUrl.isNullOrEmpty()) releaseNotesUrl else GITHUB_URL
+                val githubRowLabel = if (!releaseNotesUrl.isNullOrEmpty()) "Release notes" else "GitHub"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(githubRowUrl))
+                            )
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(githubRowLabel, style = MaterialTheme.typography.bodyMedium)
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = githubRowLabel,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
+
+                // MIT attribution for the bundled OpenPrintTag filament library snapshot.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW,
+                                    Uri.parse("https://github.com/OpenPrintTag/openprinttag-database"))
+                            )
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Filament library: OpenPrintTag", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "MIT licence — bundled FFF snapshot",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                }
+
+                // Check for Updates row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = updateState !is UpdateCheckState.Checking) {
+                            updateState = UpdateCheckState.Checking
+                            scope.launch {
+                                val result = UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+                                updateState = result.fold(
+                                    onSuccess = { release ->
+                                        if (release != null) UpdateCheckState.Available(release.version, release.downloadUrl, release.releaseUrl)
+                                        else UpdateCheckState.UpToDate
+                                    },
+                                    onFailure = { UpdateCheckState.Error(it.message ?: "Check failed") }
+                                )
+                            }
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Check for Updates", style = MaterialTheme.typography.bodyMedium)
+                    when (val s = updateState) {
+                        is UpdateCheckState.Idle -> Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Check for updates",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                        is UpdateCheckState.Checking -> CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                        is UpdateCheckState.UpToDate -> Text(
+                            "Up to date",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                        is UpdateCheckState.Available -> Text(
+                            "v${s.version} available",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        is UpdateCheckState.Error -> Text(
+                            "Check failed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+
+                // Download row (only shown when update is available)
+                if (updateState is UpdateCheckState.Available) {
+                    val available = updateState as UpdateCheckState.Available
+                    val isDownloading = downloadProgress != null
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isDownloading) {
+                                    scope.launch {
+                                        downloadProgress = 0f
+                                        try {
+                                            val apkFile = File(context.cacheDir, "u1-slicer-update.apk")
+                                            withContext(Dispatchers.IO) {
+                                                val client = OkHttpClient.Builder()
+                                                    .connectTimeout(30, TimeUnit.SECONDS)
+                                                    .readTimeout(120, TimeUnit.SECONDS)
+                                                    .build()
+                                                val response = client.newCall(
+                                                    Request.Builder().url(available.downloadUrl).build()
+                                                ).execute()
+                                                if (!response.isSuccessful) {
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Download failed: HTTP ${response.code}", Toast.LENGTH_LONG).show()
+                                                        downloadProgress = null
+                                                    }
+                                                    return@withContext
+                                                }
+                                                val body = response.body
+                                                if (body == null) {
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Download failed: empty response", Toast.LENGTH_LONG).show()
+                                                        downloadProgress = null
+                                                    }
+                                                    return@withContext
+                                                }
+                                                val contentLength = body.contentLength()
+                                                body.byteStream().use { input ->
+                                                    apkFile.outputStream().use { output ->
+                                                        val buffer = ByteArray(8192)
+                                                        var bytesRead = 0L
+                                                        var read: Int
+                                                        while (input.read(buffer).also { read = it } != -1) {
+                                                            output.write(buffer, 0, read)
+                                                            bytesRead += read
+                                                            if (contentLength > 0) {
+                                                                val progress = bytesRead.toFloat() / contentLength
+                                                                withContext(Dispatchers.Main) {
+                                                                    downloadProgress = progress
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (downloadProgress != null) {
+                                                // Download completed successfully — trigger install
+                                                val uri = FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    apkFile
+                                                )
+                                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(uri, "application/vnd.android.package-archive")
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(installIntent)
+                                                downloadProgress = null
+                                            }
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                            downloadProgress = null
+                                        }
+                                    }
+                                },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isDownloading) "Downloading v${available.version}…" else "Download v${available.version}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (isDownloading) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Download update",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        val progress = downloadProgress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Buy Me a Coffee card
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(BMAC_URL))
+                            )
+                        },
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFDD00)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("\u2615", fontSize = 22.sp)
+                        Column {
+                            Text(
+                                "Buy Me a Coffee",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color.Black
+                            )
+                            Text(
+                                "buymeacoffee.com/taylormadearmy",
+                                fontSize = 10.sp,
+                                color = Color(0xFF555555)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -846,7 +847,7 @@ private fun SettingsSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                Text(title, modifier = Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 18.sp,
                     color = MaterialTheme.colorScheme.primary)
                 trailing?.invoke()
             }
