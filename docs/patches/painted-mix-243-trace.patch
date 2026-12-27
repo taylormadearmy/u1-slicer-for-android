@@ -1,0 +1,112 @@
+--- a/src/libslic3r/PrintApply.cpp
++++ b/src/libslic3r/PrintApply.cpp
+@@ -1,3 +1,6 @@
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
+ #include "MixedFilament.hpp"
+ #include "Model.hpp"
+ #include "Print.hpp"
+@@ -1896,6 +1899,12 @@
+             std::sort(painting_extruders.begin(), painting_extruders.end());
+             painting_extruders.erase(std::unique(painting_extruders.begin(), painting_extruders.end()), painting_extruders.end());
+ 
++#ifdef __ANDROID__
++            __android_log_print(ANDROID_LOG_INFO, "PaintMix243",
++                "apply physical=%zu total=%zu state5=%d target5=%d",
++                size_t(num_extruders), size_t(num_total_filaments), int(used_facet_states[5]),
++                int(std::binary_search(painting_extruders.begin(), painting_extruders.end(), 5u)));
++#endif
+             bool expanded_all_channels_for_same_layer = false;
+             if (same_layer_mode_active && !painting_extruders.empty()) {
+                 const unsigned int max_channel = unsigned(std::min<size_t>(num_total_filaments, size_t(EnforcerBlockerType::ExtruderMax)));
+--- a/src/libslic3r/PrintObjectSlice.cpp
++++ b/src/libslic3r/PrintObjectSlice.cpp
+@@ -1,3 +1,6 @@
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
+ #include <boost/log/trivial.hpp>
+ 
+ #include <algorithm>
+@@ -4391,6 +4394,11 @@
+                     if (state_masks.empty())
+                         continue;
+ 
++#ifdef __ANDROID__
++                    if (layer_id < 6)
++                        __android_log_print(ANDROID_LOG_INFO, "PaintMix243",
++                            "mask layer=%zu channel=%u collapse=%d", size_t(layer_id), channel_id, int(collapse_this_channel));
++#endif
+                     // Same-mix painting must retain the parent's virtual filament identity.
+                     // Resolving it to a physical tool here would split an otherwise continuous
+                     // region and could restart its cadence at the painted zone's first layer.
+@@ -4735,6 +4743,14 @@
+                         normalize_region_surfaces(src.surfaces);
+                     }
+ 
++#ifdef __ANDROID__
++                    if (layer_id < 6 && !src.surfaces.empty()) {
++                        const auto &cfg = layer.get_region(region_id)->region().config();
++                        __android_log_print(ANDROID_LOG_INFO, "PaintMix243",
++                            "region layer=%zu wall=%d solid=%d sparse=%d", size_t(layer_id),
++                            int(cfg.wall_filament.value), int(cfg.solid_infill_filament.value), int(cfg.sparse_infill_filament.value));
++                    }
++#endif
+                     layer.get_region(region_id)->slices.set(std::move(src.surfaces));
+                 }
+ 
+--- a/src/libslic3r/GCode/ToolOrdering.cpp
++++ b/src/libslic3r/GCode/ToolOrdering.cpp
+@@ -1,3 +1,6 @@
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
+ #include "ExtrusionEntity.hpp"
+ #include "Print.hpp"
+ #include "ToolOrdering.hpp"
+@@ -807,6 +810,11 @@
+                 if (something_nonoverriddable){
+                     const unsigned int configured_wall = (extruder_override == 0) ? region.config().wall_filament.value : extruder_override;
+                     unsigned int       wall_ext        = resolve_mixed(configured_wall, layerCount, float(layer->print_z), float(layer->height), &object);
++#ifdef __ANDROID__
++                    if (layerCount < 6)
++                        __android_log_print(ANDROID_LOG_INFO, "PaintMix243",
++                            "wall layer=%d physical=%zu raw=%u resolved=%u", layerCount, size_t(m_num_physical), configured_wall, wall_ext);
++#endif
+                     const unsigned int grouped_id =
+                         grouped_manual_pattern_mixed_filament_id_for_layer(layer_tools, configured_wall);
+                     if (grouped_id != 0) {
+@@ -986,6 +994,11 @@
+         if (layer.extruders.empty() && layer.has_object)
+             layer.extruders.emplace_back(0); // 0="dontcare" extruder - it will be taken care of in reorder_extruders
+ 
++#ifdef __ANDROID__
++        if (layer.layer_index < 6)
++            for (unsigned int id : layer.extruders)
++                __android_log_print(ANDROID_LOG_INFO, "PaintMix243", "collected layer=%d filament=%u", layer.layer_index, id);
++#endif
+         // Reset per-object context now that this object's collection is done.
+         layer.current_object = nullptr;
+     }
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -1,3 +1,6 @@
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
+ #include "BoundingBox.hpp"
+ #include "Config.hpp"
+ #include "Polygon.hpp"
+@@ -6146,6 +6149,11 @@
+         }
+     }
+ 
++#ifdef __ANDROID__
++    if (layer_tools.layer_index < 6)
++        for (unsigned int id : layer_tools.extruders)
++            __android_log_print(ANDROID_LOG_INFO, "PaintMix243", "gcode plan layer=%d T%u", layer_tools.layer_index, id);
++#endif
+     // Group extrusions by an extruder, then by an object, an island and a region.
+     std::map<unsigned int, std::vector<ObjectByExtruder>> by_extruder;
+     bool is_anything_overridden = const_cast<LayerTools&>(layer_tools).wiping_extrusions().is_anything_overridden();
