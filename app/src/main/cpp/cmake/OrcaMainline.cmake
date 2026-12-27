@@ -11,6 +11,7 @@ list(REMOVE_ITEM LIBSLIC3R_CORE_SOURCES
 # Keep Android stubs for FuzzySkin, STEP, SVG and PNG. Omit desktop CAD,
 # Assimp/Draco importers, OpenCV texture processing and SLA hollowing.
 list(APPEND LIBSLIC3R_CORE_SOURCES
+    ${PRUSA_DIR}/src/slic3r/Utils/ColorSpaceConvert.cpp
     ${LIBSLIC3R_DIR}/BeltBrim.cpp
     ${LIBSLIC3R_DIR}/BeltGCode.cpp
     ${LIBSLIC3R_DIR}/BeltPurge.cpp

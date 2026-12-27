@@ -589,7 +589,11 @@ std::optional<SlicerEngine::SplitResult> SlicerEngine::splitObject(int objIdx) {
     // pieces in the original's slot — but only if there's more than one.
     const size_t before_size = model.objects.size();
     Slic3r::ModelObjectPtrs new_objects;
+#ifdef ANDROID_ORCA_MAINLINE
+    model.objects[objIdx]->split(&new_objects, /*remap_paint=*/true);
+#else
     model.objects[objIdx]->split(&new_objects);
+#endif
     const size_t added = new_objects.size();
 
     if (added <= 1) {
@@ -673,7 +677,11 @@ int SlicerEngine::splitVolume(int objIdx, int volIdx, int configured_extruders) 
     auto* obj = getGlobalModel().objects[objIdx];
     const unsigned max_extruders = static_cast<unsigned>(
         std::max(1, std::min(configured_extruders, 4)));
+#ifdef ANDROID_ORCA_MAINLINE
+    obj->volumes[volIdx]->split(max_extruders, /*remap_paint=*/true);
+#else
     obj->volumes[volIdx]->split(max_extruders);
+#endif
     // F66 review-2026-05-30 P0: keep the override cache + base snapshots in sync.
     onSplitVolumeReshape(objIdx, (int)obj->volumes.size());
     resetLoadTimeScaleFactors();

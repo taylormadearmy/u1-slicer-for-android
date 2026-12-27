@@ -16,7 +16,7 @@ class SmallRegionParityTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val folder = Files.createTempDirectory(instrumentation.targetContext.cacheDir.toPath(), "taper-").toFile()
         // Four triangles with axis intercepts at 10 mm. The XY section shrinks
-        // from 50 mm? to zero, crossing the default 15 mm? promotion threshold.
+        // from 50 mm² to zero, crossing the default 15 mm² promotion threshold.
         val file = File(folder, "tetrahedron.stl")
         val lib = NativeLibrary()
         try {

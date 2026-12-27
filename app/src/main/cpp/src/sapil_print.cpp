@@ -18,7 +18,9 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Exception.hpp"
+#if !defined(ANDROID_ORCA_MAINLINE)
 #include "libslic3r/clipper.hpp"
+#endif
 
 // =============================================================================
 // sapil_print.cpp — Slicing using PrusaSlicer's Slic3r::Print
@@ -1125,6 +1127,15 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
     g_slice_cancel.store(false, std::memory_order_release);
 
     try {
+#ifdef ANDROID_ORCA_MAINLINE
+        // The Android ColorMix wire format and Snapmaker's tower grouping
+        // have no validated mainline equivalents. Never silently drop them.
+        if (!config.mixed_filament_definitions.empty() || model_config.has("mixed_filament_definitions"))
+            throw std::runtime_error("ColorMix requires the Snapmaker engine in this experimental build.");
+        if (config.extruder_count != 1 || config.wipe_tower_enabled ||
+            config.support_filament > 1 || config.support_interface_filament > 1)
+            throw std::runtime_error("This experimental Orca build supports single-tool slicing without a tower only.");
+#endif
         diagnostics_clear_trace_buffer();
         // diagnostics_clear_trace_buffer is defined in sapil.h (not in Clipper namespace for orca backend)
         diagnostics_trace_native_event(
@@ -1823,6 +1834,12 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
 
         // Apply the config to the print
         print.apply(model, dpc);
+#ifdef ANDROID_ORCA_MAINLINE
+        for (unsigned int tool : print.extruders(/*conside_custom_gcode=*/true)) {
+            if (tool != 0)
+                throw std::runtime_error("This experimental Orca build cannot slice a project using additional tools.");
+        }
+#endif
         diagnostics_record_native_event("slice_native_model_snapshot", buildNativeModelSnapshot(model));
 
         // Checkpoint 1: validate wipe_tower_y immediately after config apply
