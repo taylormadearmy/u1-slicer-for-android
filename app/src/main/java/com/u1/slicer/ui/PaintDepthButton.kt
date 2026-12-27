@@ -51,7 +51,7 @@ private fun DepthRow(label: String, layers: Int, change: (Int) -> Unit) {
             modifier = Modifier.semantics { contentDescription = "Decrease $label depth" },
             enabled = layers > 1,
             onClick = { change(layers - 1) },
-        ) { Text("?") }
+        ) { Text("\u2212") }
         Text(layers.toString())
         TextButton(
             modifier = Modifier.semantics { contentDescription = "Increase $label depth" },

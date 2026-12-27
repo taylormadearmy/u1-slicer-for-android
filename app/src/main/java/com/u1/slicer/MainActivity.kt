@@ -3402,6 +3402,10 @@ fun ConfigCard(
             if (onOverridesChange != null) {
                 if (settingsError == null && supportSource != null) {
                     com.u1.slicer.ui.SupportPatternAdvice(config, slicingOverrides, supportSource, onOverridesChange)
+                    com.u1.slicer.ui.mixedSupport(config, slicingOverrides, supportSource,
+                        extruderPresets, colorMapping, filamentCount)?.let { mix ->
+                        com.u1.slicer.ui.MixedSupportAdvice(mix, slicingOverrides, onOverridesChange)
+                    }
                 }
                 com.u1.slicer.ui.SlicingOverridesAccordion(
                     overrides = slicingOverrides,
@@ -3447,7 +3451,7 @@ fun QuickStat(label: String, value: String, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InfillPatternDropdown(selected: String, onSelect: (String) -> Unit) {
-    val patterns = SparseInfill.choices
+    val patterns = remember { SparseInfill.choicesFor(NativeLibrary().getCoreVersion()) }
     var expanded by remember { mutableStateOf(false) }
 
     ExposedDropdownMenuBox(

@@ -129,7 +129,8 @@ fun SlicingOverridesAccordion(
     }
     setting("Infill Pattern", "infillPattern", "sparse_infill_pattern", overrides.infillPattern, job?.fillPattern,
         update = { overrides.copy(infillPattern = it) }) { value, commit, close ->
-        ChoiceDialog("Infill Pattern", SparseInfill.canonical(value), SparseInfill.choices, commit, close)
+        val patterns = remember { SparseInfill.choicesFor(com.u1.slicer.NativeLibrary().getCoreVersion()) }
+        ChoiceDialog("Infill Pattern", SparseInfill.canonical(value), patterns, commit, close)
     }
     setting("Infill Speed", "sparseInfillSpeed", "sparse_infill_speed", overrides.sparseInfillSpeed, unit = "mm/s",
         update = { overrides.copy(sparseInfillSpeed = it) }) { value, commit, close ->

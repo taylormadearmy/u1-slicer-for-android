@@ -10,6 +10,7 @@ import com.u1.slicer.data.OverrideMode
 import com.u1.slicer.data.OverrideValue
 import com.u1.slicer.data.SliceConfig
 import com.u1.slicer.data.SlicingOverrides
+import com.u1.slicer.data.SparseInfill
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,7 +47,11 @@ class SparseInfillOutputTest {
         context.assets.open("machine/profile-validation-cube.stl").bufferedReader().use { reader ->
             raw.writeText(reader.readText().replace(" 10", " 30").replace(" 0.2", " 8"))
         }
-        assertSlice(native, raw, overrides.resolveInto(base), expected)
+        val version = native.getCoreVersion()
+        val legacy = version.startsWith("Snapmaker Orca 2.2.4 (")
+        val rawSupported = !legacy || expected in setOf("gyroid", "grid", "line", "honeycomb", "rectilinear")
+        assertEquals(rawSupported, SparseInfill.choicesFor(version).any { it.first == expected })
+        if (rawSupported) assertSlice(native, raw, overrides.resolveInto(base), expected)
 
         val source = File(dir, "OrcaCube_v2.3mf")
         instrumentation.context.assets.open(source.name).use { stream ->

@@ -10,6 +10,14 @@ import org.junit.Test
 class SparseInfillTest {
     private val key = SparseInfill.KEY
 
+    @Test fun onlyExposePatternsSupportedByTheLoadedRawStlBridge() {
+        val legacy = listOf("gyroid", "grid", "line", "honeycomb", "rectilinear")
+        for (version in listOf("", "Snapmaker Orca 2.2.4 (Android ARM64)", "Snapmaker Orca 2.4.30 (test)")) {
+            assertEquals(legacy, SparseInfill.choicesFor(version).map { it.first })
+        }
+        assertEquals(SparseInfill.choices, SparseInfill.choicesFor("Snapmaker Orca 2.4.3 (Android ARM64)"))
+    }
+
     @Test fun everyChoiceResolvesIdenticallyForJniAndEmbeddedProfiles() {
         val keys = listOf("gyroid", "grid", "line", "honeycomb", "cubic", "triangles",
             "rectilinear", "adaptivecubic", "lightning", "crosshatch", "tpmsd", "tpmsfk")

@@ -26,6 +26,34 @@ import org.junit.Test
 class V6WorkspaceTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun matchingSupportMaterialsWritesOnlyTheMappedInterface() {
+        val initial = SlicingOverrides(wallCount = OverrideValue(OverrideMode.OVERRIDE, 3))
+        val updates = mutableListOf<SlicingOverrides>()
+        val mix = MixedSupport(com.u1.slicer.data.ExtruderPreset(2),
+            com.u1.slicer.data.ExtruderPreset(0, materialType = "PETG"), 1)
+        compose.setContent { Column { MixedSupportAdvice(mix, initial) { updates.add(it) } } }
+        compose.onNodeWithText("E3 (PLA)", substring = true).assertExists()
+        compose.onNodeWithText("Use support filament for contact layers across projects").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(initial.copy(supportInterfaceFilament = OverrideValue(OverrideMode.OVERRIDE, 1))), updates)
+        }
+    }
+
+    @Test fun paintDepthEditsAreLocalUntilDone() {
+        val depth = com.u1.slicer.aipaint.PaintDepth(2, 3)
+        val changes = mutableListOf<com.u1.slicer.aipaint.PaintDepth>()
+        compose.setContent { PaintDepthButton(depth, depth) { changes.add(it) } }
+        compose.onNodeWithText("Depth").performClick()
+        compose.onNodeWithContentDescription("Increase Top depth").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertEquals(emptyList<Any>(), changes) }
+        compose.onNodeWithText("Depth").performClick()
+        compose.onNode(isToggleable()).performClick()
+        compose.onNodeWithContentDescription("Decrease Bottom depth").performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.runOnIdle { assertEquals(listOf(depth.copy(bottom = 2)), changes) }
+    }
+
     @Test fun supportBaseCorrectionPreservesOtherOverrides() {
         val initial = SlicingOverrides(
             supports = OverrideValue(OverrideMode.OVERRIDE, true),
