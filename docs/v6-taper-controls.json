@@ -1,0 +1,274 @@
+{
+  "shipped": {
+    "sha256": "ef51826082b6e46ea94fb368e25e874312b3dfc1804623f461b082fce096fd0e",
+    "measurements": [
+      {
+        "engine": "Snapmaker Orca 2.2.4 (Android ARM64)",
+        "sideMm": 10,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 50,
+        "bridgeSegments": 22,
+        "bridgeMm": 42.6,
+        "bridgeFilamentMm": 2.23,
+        "sparseSegments": 11,
+        "sparseMm": 8.44,
+        "solidMm": 609.65,
+        "outerWallMm": 731.19
+      },
+      {
+        "engine": "Snapmaker Orca 2.2.4 (Android ARM64)",
+        "sideMm": 14,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 70,
+        "bridgeSegments": 35,
+        "bridgeMm": 43.49,
+        "bridgeFilamentMm": 2.27,
+        "sparseSegments": 430,
+        "sparseMm": 370.53,
+        "solidMm": 1076.98,
+        "outerWallMm": 1500.84
+      },
+      {
+        "engine": "Snapmaker Orca 2.2.4 (Android ARM64)",
+        "sideMm": 10,
+        "densityPct": 100,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "100%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "rectilinear"
+        },
+        "layers": 50,
+        "bridgeSegments": 0,
+        "bridgeMm": 0,
+        "bridgeFilamentMm": 0,
+        "sparseSegments": 0,
+        "sparseMm": 0,
+        "solidMm": 686.57,
+        "outerWallMm": 731.19
+      }
+    ]
+  },
+  "tower": {
+    "sha256": "4aaad59020ce0ab8a5467c73381606bdfff40c38ea581fbe462310a22bab0fec",
+    "measurements": [
+      {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 3ae62912e846/467d4f04fadb, dirty)",
+        "sideMm": 10,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 50,
+        "bridgeSegments": 0,
+        "bridgeMm": 0,
+        "bridgeFilamentMm": 0,
+        "sparseSegments": 65,
+        "sparseMm": 45.66,
+        "solidMm": 476.95,
+        "outerWallMm": 731.19
+      },
+      {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 3ae62912e846/467d4f04fadb, dirty)",
+        "sideMm": 14,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 70,
+        "bridgeSegments": 0,
+        "bridgeMm": 0,
+        "bridgeFilamentMm": 0,
+        "sparseSegments": 466,
+        "sparseMm": 416.89,
+        "solidMm": 942.6,
+        "outerWallMm": 1500.84
+      },
+      {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 3ae62912e846/467d4f04fadb, dirty)",
+        "sideMm": 10,
+        "densityPct": 100,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "100%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "rectilinear"
+        },
+        "layers": 50,
+        "bridgeSegments": 0,
+        "bridgeMm": 0,
+        "bridgeFilamentMm": 0,
+        "sparseSegments": 0,
+        "sparseMm": 0,
+        "solidMm": 681.04,
+        "outerWallMm": 731.19
+      }
+    ]
+  },
+  "late": {
+    "sha256": "9af2f865d46e21743083f7a5872d0d72039a46321cd1f97eae646dd1fd38cea7",
+    "measurements": [
+      {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "sideMm": 10,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 50,
+        "bridgeSegments": 22,
+        "bridgeMm": 42.6,
+        "bridgeFilamentMm": 2.23,
+        "sparseSegments": 11,
+        "sparseMm": 8.44,
+        "solidMm": 604.91,
+        "outerWallMm": 731.19
+      },
+      {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "sideMm": 14,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 70,
+        "bridgeSegments": 35,
+        "bridgeMm": 43.51,
+        "bridgeFilamentMm": 2.27,
+        "sparseSegments": 430,
+        "sparseMm": 370.53,
+        "solidMm": 1070.62,
+        "outerWallMm": 1500.84
+      },
+      {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "sideMm": 10,
+        "densityPct": 100,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "100%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "rectilinear"
+        },
+        "layers": 50,
+        "bridgeSegments": 0,
+        "bridgeMm": 0,
+        "bridgeFilamentMm": 0,
+        "sparseSegments": 0,
+        "sparseMm": 0,
+        "solidMm": 679.81,
+        "outerWallMm": 731.19
+      }
+    ]
+  },
+  "mainline": {
+    "sha256": "952b3d38330cc64fa838982da96af5e49bb2435613ac516def7f546c28033875",
+    "measurements": [
+      {
+        "engine": "Mainline Orca 2.5.4 (Android ARM64, a68de3fd5507/ed777f4440d7, dirty)",
+        "sideMm": 10,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 50,
+        "bridgeSegments": 22,
+        "bridgeMm": 42.6,
+        "bridgeFilamentMm": 2.23,
+        "sparseSegments": 11,
+        "sparseMm": 8.44,
+        "solidMm": 613.47,
+        "outerWallMm": 731.19
+      },
+      {
+        "engine": "Mainline Orca 2.5.4 (Android ARM64, a68de3fd5507/ed777f4440d7, dirty)",
+        "sideMm": 14,
+        "densityPct": 15,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "15%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "gyroid"
+        },
+        "layers": 70,
+        "bridgeSegments": 35,
+        "bridgeMm": 43.51,
+        "bridgeFilamentMm": 2.27,
+        "sparseSegments": 433,
+        "sparseMm": 370.36,
+        "solidMm": 1081.19,
+        "outerWallMm": 1500.84
+      },
+      {
+        "engine": "Mainline Orca 2.5.4 (Android ARM64, a68de3fd5507/ed777f4440d7, dirty)",
+        "sideMm": 10,
+        "densityPct": 100,
+        "settings": {
+          "internal_solid_infill_line_width": "0",
+          "line_width": "0.45",
+          "minimum_sparse_infill_area": "15",
+          "sparse_infill_density": "100%",
+          "sparse_infill_line_width": "0.45",
+          "sparse_infill_pattern": "rectilinear"
+        },
+        "layers": 50,
+        "bridgeSegments": 0,
+        "bridgeMm": 0,
+        "bridgeFilamentMm": 0,
+        "sparseSegments": 0,
+        "sparseMm": 0,
+        "solidMm": 689.14,
+        "outerWallMm": 731.19
+      }
+    ]
+  }
+}

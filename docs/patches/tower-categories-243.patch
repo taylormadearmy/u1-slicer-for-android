@@ -1,0 +1,17 @@
+diff --git a/src/libslic3r/Print.cpp b/src/libslic3r/Print.cpp
+index abf9666af9..fc4a1ac62a 100644
+--- a/src/libslic3r/Print.cpp
++++ b/src/libslic3r/Print.cpp
+@@ -3481,7 +3481,11 @@ void Print::_make_wipe_tower()
+         }
+ 
+         std::vector<int> categories;
+-        for (size_t i = 0; i < m_config.filament_adhesiveness_category.values.size(); ++i) {
++        // Match set_extruder above. get_at inherits the first category for
++        // short profiles. A missing entry would plan a different tower block
++        // and drop the change_filament_gcode placeholder for that tool.
++        categories.reserve(number_of_extruders);
++        for (size_t i = 0; i < number_of_extruders; ++i) {
+             categories.push_back(m_config.filament_adhesiveness_category.get_at(i));
+         }
+         wipe_tower.set_filament_categories(categories);

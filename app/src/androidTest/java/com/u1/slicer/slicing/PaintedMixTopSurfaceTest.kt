@@ -73,17 +73,58 @@ class PaintedMixTopSurfaceTest {
         lib.clearModel()
     }
 
+    private fun badgePositions(): FloatArray {
+        val corners = (0..7).map { i ->
+            listOf(if (i % 4 in 1..2) 24f else 0f, if (i % 4 >= 2) 24f else 0f, if (i >= 4) 3f else 0f)
+        }
+        return listOf(
+            4,5,6, 4,6,7, 0,2,1, 0,3,2,
+            0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7,
+        ).flatMap { corners[it] }.toFloatArray()
+    }
+
+    @Test
+    fun fullyPaintedBadge_preservesBothComponentsWithAndWithoutTower() {
+        val palette = listOf("#000000", "#FF0000", "#00FF00", "#0000FF")
+        val slots = palette.mapIndexed { i, colour -> AiRegion(i, "Slot $i", colour, slot = i) }
+        val (_, recipe) = SurfaceColorMixTestSupport.buildRecipeAndSlot(
+            listOf(3, 4), listOf(50, 50), MixedFilamentRow.MixDistributionMode.SAME_LAYER_DOTS,
+            canonicalCount = 4,
+        )
+        val file = File(cacheDir, "fully_painted_badge.3mf")
+        PaintedMeshWriter.write(
+            badgePositions(), IntArray(12) { 4 }, slots, file,
+            printerColours = palette, mixDisplayColours = listOf("#00FFFF"),
+        )
+        val observed = listOf(false, true).map { tower ->
+            lib.clearModel()
+            assertTrue(lib.loadModel(file.absolutePath))
+            val result = requireNotNull(lib.slice(makeConfig(recipe).copy(wipeTowerEnabled = tower)))
+            assertTrue(result.errorMessage, result.success)
+            val gcode = File(result.gcodePath).readText()
+            val body = bodyExtrudingTools(gcode)
+            val top = perLayerTopTools(gcode).values.any { 2 in it && 3 in it }
+            logToolEvidence(gcode, "badge tower=$tower body=$body mixedTop=$top")
+            Triple(tower, body, top)
+        }
+        assertTrue("Expected only T2 and T3 in the body and both on top: $observed",
+            observed.all { (_, body, top) -> body == setOf(2, 3) && top })
+    }
+
+    private fun logToolEvidence(gcode: String, label: String) {
+        val commands = gcode.lineSequence().map { it.trim() }.filter { it.startsWith("T") }
+            .groupingBy { it }.eachCount()
+        Log.i(TAG, "$label commands=$commands")
+        gcode.lineSequence().filter { it.startsWith("; filament used") ||
+            it.startsWith("; mixed_filament_definitions =") || it.startsWith("; enable_prime_tower =") }
+            .forEach { Log.i(TAG, it) }
+    }
+
     @Test
     fun paintDepth_badgeChangesPhysicalLayersAndPreservesMixTopLines() {
         org.junit.Assume.assumeTrue(PaintDepth.supported(SlicerTarget.SnapmakerU1, lib.getCoreVersion()))
         // Closed 24 x 24 x 3 mm badge. White top, cream bottom, black walls.
-        val corners = (0..7).map { i ->
-            listOf(if (i % 4 in 1..2) 24f else 0f, if (i % 4 >= 2) 24f else 0f, if (i >= 4) 3f else 0f)
-        }
-        val positions = listOf(
-            4,5,6, 4,6,7, 0,2,1, 0,3,2,
-            0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7,
-        ).flatMap { corners[it] }.toFloatArray()
+        val positions = badgePositions()
         val palette = listOf("#111111", "#FFFFFF", "#FFFFCC", "#DDFFFF")
         val slots = palette.mapIndexed { i, colour -> AiRegion(i, "Slot $i", colour) }
 
@@ -282,6 +323,7 @@ class PaintedMixTopSurfaceTest {
         val gcode = File(result.gcodePath).readText()
 
         val bodyTools = bodyExtrudingTools(gcode).sorted()
+        if (bodyTools.size < 2) logToolEvidence(gcode, "stripes")
         assertTrue(
             "precondition: painted STRIPES mix must blend the body (>=2 tools), got body=$bodyTools",
             bodyTools.size >= 2,
@@ -352,6 +394,7 @@ class PaintedMixTopSurfaceTest {
         // the body — guards against a regression that folds the mix to one slot
         // before slicing (which would make the top-surface gate vacuously fail).
         val wholeFileTools = extrudingToolsWholeFile(gcode).sorted()
+        if (wholeFileTools.size < 2) logToolEvidence(gcode, "dither")
         val bodyTools = bodyExtrudingTools(gcode).sorted()
         assertTrue(
             "precondition: painted mix must reach the engine as >=2 physical tools " +

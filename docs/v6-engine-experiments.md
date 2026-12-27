@@ -1,5 +1,34 @@
 # Pixel 9a engine comparison and feature builds
 
+## Follow-up regression run
+
+The original Snapmaker 2.4.3 feature build passed 602 of 612 independent tests with no skips. Three failures affected Buzz plates 8 and 9. Seven affected ColorMix body, top-surface and ironing extrusion. The [trace patch](patches/painted-mix-243-trace.patch) was used for diagnosis only.
+
+The new fully painted badge control used four physical slots and an equal mix of slots 3 and 4. With the tower off, T2 appeared eight times and T3 seven times. With the tower on, the planner still requested both tools but emitted only the first T2. The filament footer confirmed zero consumption on T3. The tool-change snippet existed but the tower block lacked its replacement marker.
+
+Orca initializes each tool with the first adhesiveness category when a profile provides a short list. Tower planning instead used zero for missing entries. Planning and emission then disagreed about which block to use. The [tower patch](patches/tower-categories-243.patch) applies the same per-tool lookup in both places. It also supplies entries for direct category indexing. The badge now matches the shipped command counts with and without a tower. All 17 targeted tests passed, including every failure from the first run. The [wide palette patch](patches/buzz-canonical-paint.patch) was also present, so the Buzz results do not isolate its contribution.
+
+### Small-region controls
+
+The [measurements](v6-taper-controls.json) include library hashes and per-role paths from the Pixel. Each row shows internal bridge segments for a 10 mm taper at 15% infill, a 14 mm taper at 15%, and a 10 mm taper at 100%.
+
+| Library | 10 mm | 14 mm | Solid control |
+| --- | ---: | ---: | ---: |
+| Shipped | 22 | 35 | 0 |
+| 2.4.3 with tower fix | 0 | 0 | 0 |
+| 2.4.3 with late conversion alone | 22 | 35 | 0 |
+| Mainline 2.5.4 before the object-label change | 22 | 35 | 0 |
+
+The [late conversion patch](patches/late-infill-243.patch) evaluates small islands after external surface expansion. Both restored tapers used 2.23 and 2.27 mm of bridge filament respectively. Solid infill path lengths still differ. These are software measurements, with no physical print-quality result.
+
+### Replay the combined candidate
+
+Start at the [Android port](orca-v6-port.md) commit `9a908c5de99bfe55efbbd9bdc261f1b32ab0b0fe` in an isolated fork. Apply the wide palette, tower and late conversion patches in that order with `git apply --index`. Verified that `git write-tree` returns `2e9986b7620c41d585f99e73bf3c6c85f9c49aa2`, the tree of `91e583911ac6c9a4a674c0c9f0ab62b7d46802b3`. The local incremental bundle `app/.cxx/v6-mainline/android-v6-243-combined.bundle` has SHA-256 `6bf39d5e27cfd86bebbc410907a660c0ec6dc9b4dcc830c80774d79d7954a097` and requires `4e2cec3ab81a332c18b27d05e69ddbc63438189a`.
+
+Use the current host JNI bridge with NDK 26 Release, ARM64 and static libc++. Enable `-Pandroid.testInstrumentationRunnerArguments.requireBridgeParity=true` for the combined build. The [mainline pilot](v6-mainline-port.md) is separate.
+
+## Earlier feature builds
+
 The default build still uses the original JNI library. The 2.4.3 build is for testing. Both use the same app ID and include unrelated local Bambu work present in the checkout. Neither diagnostic change below is enabled in either build.
 
 ## Local verification

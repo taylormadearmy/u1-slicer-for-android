@@ -1,0 +1,39 @@
+diff --git a/src/libslic3r/LayerRegion.cpp b/src/libslic3r/LayerRegion.cpp
+index 002259cc29..2025128d47 100644
+--- a/src/libslic3r/LayerRegion.cpp
++++ b/src/libslic3r/LayerRegion.cpp
+@@ -1036,6 +1036,17 @@ void LayerRegion::process_external_surfaces(const Layer* lower_layer, const Poly
+ 
+     this->fill_surfaces.surfaces = std::move(new_surfaces);
+ 
++    // Evaluate the final islands after surface expansion splits narrow tapers.
++    if (!this->layer()->object()->print()->config().spiral_mode && this->region().config().sparse_infill_density.value > 0) {
++        // Turn too small internal regions into solid regions according to the user setting
++        // scaling an area requires two calls!
++        double min_area = scale_(scale_(this->region().config().minimum_sparse_infill_area.value));
++        // Turn all internal sparse infill into solid infill, if sparse_infill_density is 100%
++        for (Surface& surface : this->fill_surfaces.surfaces)
++            if (surface.surface_type == stInternal && (fabs(this->region().config().sparse_infill_density.value - 100.) < EPSILON || surface.area() <= min_area))
++                surface.surface_type = stInternalSolid;
++    }
++
+ #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
+     export_region_fill_surfaces_to_svg_debug("3_process_external_surfaces-final");
+ #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
+@@ -1070,16 +1081,6 @@ void LayerRegion::prepare_fill_surfaces()
+                 surface.surface_type = stInternal;
+     }
+ 
+-    if (!spiral_mode && this->region().config().sparse_infill_density.value > 0) {
+-        // Turn too small internal regions into solid regions according to the user setting
+-        // scaling an area requires two calls!
+-        double min_area = scale_(scale_(this->region().config().minimum_sparse_infill_area.value));
+-        // Turn all internal sparse infill into solid infill, if sparse_infill_density is 100%
+-        for (Surface& surface : this->fill_surfaces.surfaces)
+-            if (surface.surface_type == stInternal && (fabs(this->region().config().sparse_infill_density.value - 100.) < EPSILON || surface.area() <= min_area))
+-                surface.surface_type = stInternalSolid;
+-    }
+-
+ #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
+     export_region_slices_to_svg_debug("2_prepare_fill_surfaces-final");
+     export_region_fill_surfaces_to_svg_debug("2_prepare_fill_surfaces-final");

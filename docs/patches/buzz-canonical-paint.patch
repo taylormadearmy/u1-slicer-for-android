@@ -1,6 +1,8 @@
+diff --git a/src/libslic3r/PrintApply.cpp b/src/libslic3r/PrintApply.cpp
+index 44fcf5ffef..d7c21ed5d4 100644
 --- a/src/libslic3r/PrintApply.cpp
 +++ b/src/libslic3r/PrintApply.cpp
-@@ -1465,12 +1465,9 @@
+@@ -1465,12 +1465,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
      // Used for extruder ID clamping so that virtual IDs are accepted.
      size_t num_total_filaments = m_mixed_filament_mgr.total_filaments(num_extruders);
  
@@ -16,26 +18,11 @@
  
      ModelObjectStatusDB model_object_status_db;
  
---- a/src/libslic3r/TriangleSelector.hpp
-+++ b/src/libslic3r/TriangleSelector.hpp
-@@ -56,12 +56,8 @@
-     struct Vertex;
- 
- public:
--    // M3-B (Full-Spectrum mix): suppress the H2C state fold (5-8 → 1-4) during
--    // painted-region segmentation when the active Print defines virtual mix
--    // filaments, so mix paint states (num_physical + k) are matched directly and
--    // resolve to the mix instead of collapsing onto a physical extruder.
--    static void set_mixed_filament_segmentation_active(bool active);
--    static bool mixed_filament_segmentation_active();
-+    // Configure both wall and top/bottom projection for the active print.
-+    static void configure_paint_state_matching(size_t filament_count, size_t total_with_mixes);
- 
-     enum CursorType {
-         CIRCLE,
+diff --git a/src/libslic3r/TriangleSelector.cpp b/src/libslic3r/TriangleSelector.cpp
+index 223aa3c26e..c8034bfadc 100644
 --- a/src/libslic3r/TriangleSelector.cpp
 +++ b/src/libslic3r/TriangleSelector.cpp
-@@ -1973,52 +1973,26 @@
+@@ -1973,52 +1973,26 @@ int TriangleSelector::num_facets(EnforcerBlockerType state) const
      return cnt;
  }
  
@@ -58,7 +45,19 @@
 -// but Snapmaker U1 has 4 extruders. States 5-8 map to the same physical
 -// filaments as states 1-4, so when querying state N (1-4) also collect N+4.
 -static bool h2c_state_matches(EnforcerBlockerType actual, EnforcerBlockerType query) {
--    static_assert(int(EnforcerBlockerType::ExtruderMax) >= 8, "H2C fold assumes >= 8 paint states");
++// H2C aliases states 5-8 to slots 1-4 only on palettes of up to four slots
++// without mix IDs. A wider palette projects those states directly.
++// Keep the existing per-Print::apply switch shared by both facet queries.
++static std::atomic_bool s_h2c_fold_enabled{ true };
++
++void TriangleSelector::configure_paint_state_matching(size_t filament_count, size_t total_with_mixes)
++{
++    s_h2c_fold_enabled.store(filament_count <= 4 && total_with_mixes == filament_count, std::memory_order_relaxed);
++}
++
++static bool h2c_state_matches(EnforcerBlockerType actual, EnforcerBlockerType query)
++{
+     static_assert(int(EnforcerBlockerType::ExtruderMax) >= 8, "H2C fold assumes >= 8 paint states");
 -    if (actual == query) return true;
 -    // M3-B: suppress the fold when virtual mix filaments are active — states 5+
 -    // are mix ids, not H2C duplicates. Direct equality only (already handled above).
@@ -85,19 +84,6 @@
 -// surfaces in saved G-code (Buzz plate 8 verification covers it), the
 -// proper fix is to make the fold provenance-aware (e.g. only when
 -// num_facets_states <= 5).
-+// H2C aliases states 5-8 to slots 1-4 only on palettes of up to four slots
-+// without mix IDs. A wider palette projects those states directly.
-+// Keep the existing per-Print::apply switch shared by both facet queries.
-+static std::atomic_bool s_h2c_fold_enabled{ true };
-+
-+void TriangleSelector::configure_paint_state_matching(size_t filament_count, size_t total_with_mixes)
-+{
-+    s_h2c_fold_enabled.store(filament_count <= 4 && total_with_mixes == filament_count, std::memory_order_relaxed);
-+}
-+
-+static bool h2c_state_matches(EnforcerBlockerType actual, EnforcerBlockerType query)
-+{
-+    static_assert(int(EnforcerBlockerType::ExtruderMax) >= 8, "H2C fold assumes >= 8 paint states");
 +    if (actual == query)
 +        return true;
 +    const int q = static_cast<int>(query);
@@ -108,9 +94,30 @@
  indexed_triangle_set TriangleSelector::get_facets(EnforcerBlockerType state) const
  {
      indexed_triangle_set out;
+diff --git a/src/libslic3r/TriangleSelector.hpp b/src/libslic3r/TriangleSelector.hpp
+index 95f89d6177..a3f8084882 100644
+--- a/src/libslic3r/TriangleSelector.hpp
++++ b/src/libslic3r/TriangleSelector.hpp
+@@ -56,12 +56,8 @@ protected:
+     struct Vertex;
+ 
+ public:
+-    // M3-B (Full-Spectrum mix): suppress the H2C state fold (5-8 → 1-4) during
+-    // painted-region segmentation when the active Print defines virtual mix
+-    // filaments, so mix paint states (num_physical + k) are matched directly and
+-    // resolve to the mix instead of collapsing onto a physical extruder.
+-    static void set_mixed_filament_segmentation_active(bool active);
+-    static bool mixed_filament_segmentation_active();
++    // Configure both wall and top/bottom projection for the active print.
++    static void configure_paint_state_matching(size_t filament_count, size_t total_with_mixes);
+ 
+     enum CursorType {
+         CIRCLE,
+diff --git a/tests/libslic3r/test_triangle_selector.cpp b/tests/libslic3r/test_triangle_selector.cpp
+index ecf5919439..abcd890b52 100644
 --- a/tests/libslic3r/test_triangle_selector.cpp
 +++ b/tests/libslic3r/test_triangle_selector.cpp
-@@ -37,3 +37,28 @@
+@@ -37,3 +37,28 @@ TEST_CASE("Triangle selector round-trips painted states above sixteen", "[Triang
      restored.deserialize(data, true, static_cast<EnforcerBlockerType>(painted_state));
      CHECK(restored.has_facets(static_cast<EnforcerBlockerType>(painted_state)));
  }

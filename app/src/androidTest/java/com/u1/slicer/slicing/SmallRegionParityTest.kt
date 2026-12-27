@@ -33,12 +33,16 @@ class SmallRegionParityTest {
             assertEquals(0, full.getInt("sparseSegments"))
             assertEquals(0, full.getInt("bridgeSegments"))
 
-            // Opt in on the shipped and late-conversion builds only. The
-            // unpatched engine is a negative control (docs/v6-deposition.json).
+            // The unpatched 2.4.3 engine is a negative control. Enable this
+            // gate for the shipped engine and candidates targeting parity.
             if (InstrumentationRegistry.getArguments().getString("requireBridgeParity") == "true") {
                 assertEquals(22, reference.getInt("bridgeSegments"))
                 assertEquals(42.60, reference.getDouble("bridgeMm"), 0.01)
                 assertEquals(2.23, reference.getDouble("bridgeFilamentMm"), 0.01)
+                assertEquals(35, larger.getInt("bridgeSegments"))
+                // Shipped 43.49 mm, late conversion and mainline 43.51 mm.
+                assertEquals(43.49, larger.getDouble("bridgeMm"), 0.03)
+                assertEquals(2.27, larger.getDouble("bridgeFilamentMm"), 0.01)
             }
         } finally {
             lib.clearModel()
