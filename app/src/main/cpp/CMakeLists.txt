@@ -25,22 +25,44 @@ message(STATUS "SLICER_BACKEND=${SLICER_BACKEND}")
 # dependency bundle while compiling the worktree's own native sources.
 set(EXTERN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern" CACHE PATH "Prebuilt Android dependency root")
 set(ABI_DIR "${ANDROID_ABI}")
+set(STUB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern")
+set(ORCA_MAINLINE_DIR "" CACHE PATH "Opt in to a separate OrcaSlicer v2.5.4 Git checkout")
+if(ORCA_MAINLINE_DIR AND NOT SLICER_BACKEND STREQUAL "orca")
+    message(FATAL_ERROR "ORCA_MAINLINE_DIR requires -DSLICER_BACKEND=orca")
+endif()
 
 if(SLICER_BACKEND STREQUAL "orca")
-    set(PRUSA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/orcaslicer")
+    set(PROVENANCE_ARGS)
+    if(ORCA_MAINLINE_DIR)
+        set(PRUSA_DIR "${ORCA_MAINLINE_DIR}")
+        set(PROVENANCE_ARGS --mainline "${PRUSA_DIR}")
+        add_compile_definitions(ANDROID_ORCA_MAINLINE=1)
+        # A fresh worktree has only the tracked overrides, not the generated stubs.
+        set(STUB_DIR "${EXTERN_DIR}")
+    else()
+        set(PRUSA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/orcaslicer")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${PRUSA_DIR}/src/common_func/common_func.hpp")
+    endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(PROVENANCE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../scripts/native_provenance.py")
     set(ENGINE_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/engine-source.json")
     set(ENGINE_HEADER "${CMAKE_CURRENT_BINARY_DIR}/android_orca_version.h")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${PRUSA_DIR}/version.inc" "${PRUSA_DIR}/src/common_func/common_func.hpp" "${PROVENANCE_SCRIPT}")
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROVENANCE_SCRIPT}" --output "${ENGINE_MANIFEST}"
+        "${PRUSA_DIR}/version.inc" "${PROVENANCE_SCRIPT}")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROVENANCE_SCRIPT}" ${PROVENANCE_ARGS} --output "${ENGINE_MANIFEST}"
         COMMAND_ERROR_IS_FATAL ANY)
     file(READ "${ENGINE_MANIFEST}" ENGINE_JSON)
     string(JSON SLIC3R_VERSION GET "${ENGINE_JSON}" SLIC3R_VERSION)
-    string(JSON Snapmaker_VERSION GET "${ENGINE_JSON}" Snapmaker_VERSION)
-    set(SLIC3R_VERSION_FULL "${Snapmaker_VERSION}-sm-android")
-    set(SLIC3R_BUILD_ID "${Snapmaker_VERSION}")
+    if(ORCA_MAINLINE_DIR)
+        string(JSON SoftFever_VERSION GET "${ENGINE_JSON}" SoftFever_VERSION)
+        set(SLIC3R_VERSION_FULL "${SoftFever_VERSION}-android")
+        set(SLIC3R_BUILD_ID "${SoftFever_VERSION}")
+    else()
+        string(JSON Snapmaker_VERSION GET "${ENGINE_JSON}" Snapmaker_VERSION)
+        set(SLIC3R_VERSION_FULL "${Snapmaker_VERSION}-sm-android")
+        set(SLIC3R_BUILD_ID "${Snapmaker_VERSION}")
+    endif()
     string(TIMESTAMP SLIC3R_BUILD_TIME "%Y%m%d" UTC)
     # Snapmaker Orca 2.x moved bundled deps from src/ to deps_src/
     set(BUNDLED_DIR "${PRUSA_DIR}/deps_src")
@@ -50,7 +72,13 @@ else()
 endif()
 
 set(LIBSLIC3R_DIR "${PRUSA_DIR}/src/libslic3r")
-set(CLIPPER_DIR "${PRUSA_DIR}/deps_src/clipper")
+if(ORCA_MAINLINE_DIR)
+    set(CLIPPER_DIR "${BUNDLED_DIR}/clipper2/Clipper2Lib/include")
+    set(NOWIDE_DIR "${EXTERN_DIR}/boost/include")
+else()
+    set(CLIPPER_DIR "${PRUSA_DIR}/deps_src/clipper")
+    set(NOWIDE_DIR "${BUNDLED_DIR}/boost/nowide")
+endif()
 
 # =============================================================================
 # Consolidate all bundled include paths for core targets
@@ -78,19 +106,19 @@ if(SLICER_BACKEND STREQUAL "orca")
         ${BUNDLED_DIR}/mcut/include
         ${BUNDLED_DIR}/qhull/src
         ${BUNDLED_DIR}/qhull/src/libqhull_r
-        ${BUNDLED_DIR}/boost/nowide
+        ${NOWIDE_DIR}
         ${CLIPPER_DIR}
         ${LIBSLIC3R_DIR}
 
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/libbgcode_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/jpeg_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/nlopt_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/libpng_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/qhull_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/opencv_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/freetype_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/openssl_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/openvdb_stub/include
+        ${STUB_DIR}/libbgcode_stub/include
+        ${STUB_DIR}/jpeg_stub/include
+        ${STUB_DIR}/nlopt_stub/include
+        ${STUB_DIR}/libpng_stub/include
+        ${STUB_DIR}/qhull_stub/include
+        ${STUB_DIR}/opencv_stub/include
+        ${STUB_DIR}/freetype_stub/include
+        ${STUB_DIR}/openssl_stub/include
+        ${STUB_DIR}/openvdb_stub/include
     )
 else()
     set(BUNDLED_INCLUDES
@@ -113,11 +141,11 @@ else()
         ${BUNDLED_DIR}/libnest2d/include
         ${CLIPPER_DIR}
 
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/libbgcode_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/jpeg_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/nlopt_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/libpng_stub/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/qhull_stub/include
+        ${STUB_DIR}/libbgcode_stub/include
+        ${STUB_DIR}/jpeg_stub/include
+        ${STUB_DIR}/nlopt_stub/include
+        ${STUB_DIR}/libpng_stub/include
+        ${STUB_DIR}/qhull_stub/include
     )
 endif()
 
@@ -210,7 +238,15 @@ include_directories("${EXTERN_DIR}/tbb/include")
 link_directories("${EXTERN_DIR}/tbb/lib/${ABI_DIR}")
 
 # --- CGAL (header-only) ---
-include_directories("${EXTERN_DIR}/cgal/include")
+if(ORCA_MAINLINE_DIR)
+    set(ORCA_MAINLINE_CGAL_INCLUDE "${EXTERN_DIR}/cgal/include" CACHE PATH "CGAL 6.2 include root")
+    if(NOT EXISTS "${ORCA_MAINLINE_CGAL_INCLUDE}/CGAL/AABB_traits_3.h")
+        message(WARNING "Mainline needs CGAL/AABB_traits_3.h. Set ORCA_MAINLINE_CGAL_INCLUDE before compiling.")
+    endif()
+    include_directories("${ORCA_MAINLINE_CGAL_INCLUDE}")
+else()
+    include_directories("${EXTERN_DIR}/cgal/include")
+endif()
 
 # --- GMP/MPFR (for CGAL) ---
 include_directories("${EXTERN_DIR}/gmp/include")
@@ -244,8 +280,12 @@ else()
 endif()
 
 # --- Clipper2 ---
-include_directories("${EXTERN_DIR}/clipper2/include")
-link_directories("${EXTERN_DIR}/clipper2/lib/${ABI_DIR}")
+if(ORCA_MAINLINE_DIR)
+    include_directories("${CLIPPER_DIR}")
+else()
+    include_directories("${EXTERN_DIR}/clipper2/include")
+    link_directories("${EXTERN_DIR}/clipper2/lib/${ABI_DIR}")
+endif()
 
 # --- Cereal (header-only) ---
 include_directories("${EXTERN_DIR}/cereal/include")
@@ -312,12 +352,18 @@ if(SLICER_BACKEND STREQUAL "orca")
     add_library(qoi STATIC ${BUNDLED_DIR}/qoi/qoilib.c)
     target_include_directories(qoi PUBLIC ${BUNDLED_DIR}/qoi ${BUNDLED_INCLUDES})
 
-    # --- clipper (bundled Clipper1) ---
-    add_library(clipper STATIC
-        ${CLIPPER_DIR}/clipper.cpp
-        ${CLIPPER_DIR}/clipper_z.cpp
-    )
-    target_include_directories(clipper PUBLIC ${CLIPPER_DIR} ${BUNDLED_INCLUDES} ${PRUSA_DIR}/src)
+    if(ORCA_MAINLINE_DIR)
+        add_library(TBB::tbbmalloc INTERFACE IMPORTED)
+        target_link_libraries(TBB::tbbmalloc INTERFACE tbbmalloc)
+        add_subdirectory("${BUNDLED_DIR}/clipper2" clipper2 EXCLUDE_FROM_ALL)
+    else()
+        set(ORCA_CLIPPER1 clipper)
+        add_library(clipper STATIC
+            ${CLIPPER_DIR}/clipper.cpp
+            ${CLIPPER_DIR}/clipper_z.cpp
+        )
+        target_include_directories(clipper PUBLIC ${CLIPPER_DIR} ${BUNDLED_INCLUDES} ${PRUSA_DIR}/src)
+    endif()
 
     # --- qhull (C reentrant + C++ wrapper) ---
     add_library(qhull STATIC
@@ -394,7 +440,7 @@ if(SLICER_BACKEND STREQUAL "orca")
 
     # --- nowide (from OrcaSlicer's bundled boost/nowide) ---
     add_library(nowide INTERFACE)
-    target_include_directories(nowide INTERFACE ${BUNDLED_DIR}/boost/nowide)
+    target_include_directories(nowide INTERFACE ${NOWIDE_DIR})
 
     # --- Header-only bundled libs ---
     add_library(fastfloat INTERFACE)
@@ -505,8 +551,8 @@ endif()
 # =============================================================================
 
 # LibBGCode — stub (binary G-code not needed)
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/extern/libbgcode_stub/include)
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/extern/jpeg_stub/include)
+include_directories(${STUB_DIR}/libbgcode_stub/include)
+include_directories(${STUB_DIR}/jpeg_stub/include)
 add_library(bgcode_convert INTERFACE)
 add_library(LibBGCode::bgcode_convert ALIAS bgcode_convert)
 
@@ -521,12 +567,12 @@ if(SLICER_BACKEND STREQUAL "orca")
     # OpenCV — stub (image analysis features not needed on Android)
     add_library(opencv_stub INTERFACE)
     target_include_directories(opencv_stub INTERFACE
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/opencv_stub/include)
+        ${STUB_DIR}/opencv_stub/include)
 
     # FreeType — stub (text/emboss not needed on Android)
     add_library(freetype_stub INTERFACE)
     target_include_directories(freetype_stub INTERFACE
-        ${CMAKE_CURRENT_SOURCE_DIR}/extern/freetype_stub/include)
+        ${STUB_DIR}/freetype_stub/include)
 endif()
 
 # =============================================================================
@@ -545,7 +591,12 @@ else()
 endif()
 
 # libslic3r_version.h.in was removed in Snapmaker Orca 2.2.x — generate directly
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h
+if(ORCA_MAINLINE_DIR)
+    set(SLIC3R_APP_NAME "OrcaSlicer")
+    set(SLIC3R_APP_KEY "OrcaSlicer")
+    configure_file("${LIBSLIC3R_DIR}/libslic3r_version.h.in" libslic3r_version.h @ONLY)
+else()
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h
 "#ifndef __SLIC3R_VERSION_H\n#define __SLIC3R_VERSION_H\n\
 #define SLIC3R_APP_NAME \"${SLIC3R_APP_NAME}\"\n\
 #define SLIC3R_APP_KEY \"${SLIC3R_APP_KEY}\"\n\
@@ -558,6 +609,7 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h
 #define ORCA_CHECK_GCODE_PLACEHOLDERS ${ORCA_CHECK_GCODE_PLACEHOLDERS}\n\
 #endif /* __SLIC3R_VERSION_H */\n"
 )
+endif()
 
 # =============================================================================
 # libslic3r — Core FFF slicing sources
@@ -1047,6 +1099,9 @@ endif()
 if(EXISTS "${LIBSLIC3R_DIR}/FilamentColorLibrary.cpp")
     list(APPEND LIBSLIC3R_CORE_SOURCES "${LIBSLIC3R_DIR}/FilamentColorLibrary.cpp")
 endif()
+if(ORCA_MAINLINE_DIR)
+    include(cmake/OrcaMainline.cmake)
+endif()
 add_library(libslic3r STATIC ${LIBSLIC3R_CORE_SOURCES})
 
 target_compile_definitions(libslic3r PUBLIC
@@ -1065,7 +1120,7 @@ target_include_directories(libslic3r PUBLIC
 if(SLICER_BACKEND STREQUAL "orca")
     target_link_libraries(libslic3r PRIVATE
         admesh
-        clipper
+        ${ORCA_CLIPPER1}
         glu-libtess
         qoi
         fastfloat
@@ -1150,14 +1205,14 @@ add_library(prusaslicer-jni SHARED
 
 if(SLICER_BACKEND STREQUAL "orca")
     # Keep the baseline gitlink buildable during isolated candidate evaluation.
-    if(EXISTS "${LIBSLIC3R_DIR}/GCode/WipeTowerHelper.cpp")
+    if(NOT ORCA_MAINLINE_DIR AND EXISTS "${LIBSLIC3R_DIR}/GCode/WipeTowerHelper.cpp")
         target_sources(libslic3r PRIVATE
             ${LIBSLIC3R_DIR}/GCode/ExtrusionProcessor.cpp
             ${LIBSLIC3R_DIR}/GCode/WipeTowerHelper.cpp
             ${LIBSLIC3R_DIR}/ProjectSchemaVersion.cpp)
     endif()
     add_custom_target(orca_identity
-        COMMAND "${Python3_EXECUTABLE}" "${PROVENANCE_SCRIPT}" --output "${ENGINE_MANIFEST}"
+        COMMAND "${Python3_EXECUTABLE}" "${PROVENANCE_SCRIPT}" ${PROVENANCE_ARGS} --output "${ENGINE_MANIFEST}"
                 --header "${ENGINE_HEADER}" --build "${CMAKE_CURRENT_BINARY_DIR}"
         BYPRODUCTS "${ENGINE_HEADER}" VERBATIM)
     add_dependencies(prusaslicer-jni orca_identity)

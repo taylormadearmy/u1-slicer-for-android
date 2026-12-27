@@ -30,6 +30,29 @@ class ProvenanceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 provenance.versions(self.settings, common, self.catalog)
 
+    def test_mainline_requires_pinned_ancestor_and_uses_its_own_version(self):
+        engine = self.root / "mainline"
+        engine.mkdir()
+        settings = 'set(SoftFever_VERSION "2.5.4")\nset(SLIC3R_VERSION "02.08.01.55")'
+        (engine / "version.inc").write_text(settings)
+        with patch.object(provenance, "git", side_effect=[
+                str(engine), "", "a"*40, "b"*40, "c"*40, "", ""]) as git:
+            record = provenance.identity(self.root, engine)
+        git.assert_any_call(engine, "merge-base", "--is-ancestor", provenance.MAINLINE_BASE, "HEAD")
+        self.assertEqual(provenance.MAINLINE_BASE, record["mainline_base"])
+        self.assertNotIn("Snapmaker_VERSION", record)
+        self.assertEqual("Mainline Orca 2.5.4 (Android ARM64, cccccccccccc/aaaaaaaaaaaa)",
+                         record["runtime"])
+        self.assertEqual("v2.2.4", record["catalogue"])
+        self.assertEqual("02.08.01.55", record["SLIC3R_VERSION"])
+
+    def test_mainline_rejects_other_versions_and_snapmaker_checkouts(self):
+        with patch.object(provenance, "git", return_value=str(self.fork)):
+            for settings in (self.settings, self.settings.replace("Snapmaker", "SoftFever")):
+                (self.fork / "version.inc").write_text(settings)
+                with self.assertRaises(ValueError):
+                    provenance.identity(self.root, self.fork)
+
     def test_candidate_header_and_manifest_agree(self):
         output = self.root / "report.json"
         header = self.root / "engine.h"
@@ -54,6 +77,18 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual("Snapmaker Orca 2.4.3 (Android ARM64, cccccccccccc/aaaaaaaaaaaa, dirty)",
                          report["runtime"])
         self.assertIn(json.dumps(report["runtime"]), header.read_text())
+
+    def test_build_manifest_rejects_mismatched_mainline_checkout(self):
+        (self.root / "CMakeCache.txt").write_text(f"ORCA_MAINLINE_DIR:PATH={self.fork}\n")
+        (self.root / "build.ninja").write_text("")
+        compiler = self.root / "CMakeFiles/3.22/CMakeCXXCompiler.cmake"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_text("")
+        args = ["script", "--build", str(self.root), "--output", str(self.root / "output.json")]
+        with patch.object(provenance, "identity", return_value={}):
+            for extra in ([], ["--mainline", str(self.root / "other")]):
+                with patch("sys.argv", args + extra), self.assertRaisesRegex(ValueError, "ORCA_MAINLINE_DIR"):
+                    provenance.main()
 
     def test_missing_submodule_cannot_resolve_to_superproject(self):
         with patch.object(provenance, "git", return_value=str(self.root)), self.assertRaises(ValueError):

@@ -8,6 +8,7 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+MAINLINE_BASE = "74449c731fb5ebcbb13dd950aa2016feef83a76c"
 SUB = "app/src/main/cpp/orcaslicer"
 CATALOG = "app/src/main/java/com/u1/slicer/machine/VendorCatalogClient.kt"
 LIB = "lib/arm64-v8a/libprusaslicer-jni.so"
@@ -25,28 +26,41 @@ def versions(settings, common, catalog):
         return matches[0]
 
     result = {}
-    for name in ("Snapmaker_VERSION", "SLIC3R_VERSION"):
+    vendor = "SoftFever_VERSION" if common is None else "Snapmaker_VERSION"
+    for name in (vendor, "SLIC3R_VERSION"):
         version = one(r'^set\(' + name + r'\s+"([0-9]+(?:\.[0-9]+)+)"\)', settings)
-        if version != one(r'^#define\s+' + name + r'\s+"([\d.]+)"', common):
+        if common is not None and version != one(r'^#define\s+' + name + r'\s+"([\d.]+)"', common):
             raise ValueError(f"version.inc and common_func.hpp disagree on {name}")
         result[name] = version
     result["catalogue"] = one(r'^\s*const val ORCA_PROFILE_TAG\s*=\s*"(v[\d.]+)"', catalog)
     return result
 
 
-def identity(root):
-    fork = root / SUB
+def identity(root, mainline=None):
+    fork = mainline or root / SUB
     if Path(git(fork, "rev-parse", "--show-toplevel")).resolve() != fork.resolve():
+        if mainline:
+            raise ValueError("--mainline must point to the root of the OrcaSlicer checkout")
         raise ValueError("initialize the Orca submodule first")
-    info = versions(*(p.read_text(encoding="utf8") for p in (
-        fork / "version.inc", fork / "src/common_func/common_func.hpp", root / CATALOG)))
+    info = versions(
+        (fork / "version.inc").read_text(encoding="utf8"),
+        None if mainline else (fork / "src/common_func/common_func.hpp").read_text(encoding="utf8"),
+        (root / CATALOG).read_text(encoding="utf8"))
+    if mainline:
+        if info["SoftFever_VERSION"] != "2.5.4":
+            raise ValueError("expected mainline OrcaSlicer 2.5.4")
+        git(fork, "merge-base", "--is-ancestor", MAINLINE_BASE, "HEAD")
+        info["mainline_base"] = MAINLINE_BASE
+        engine = f"Mainline Orca {info['SoftFever_VERSION']}"
+    else:
+        engine = f"Snapmaker Orca {info['Snapmaker_VERSION']}"
     info["android"] = git(root, "rev-parse", "HEAD")
     info["gitlink"] = git(root, "rev-parse", "HEAD:" + SUB)
     info["fork"] = git(fork, "rev-parse", "HEAD")
     info["fork_dirty"] = bool(git(fork, "status", "--porcelain"))
     info["android_dirty"] = bool(git(root, "status", "--porcelain", "--ignore-submodules=all"))
     info["runtime"] = (
-        f"Snapmaker Orca {info['Snapmaker_VERSION']} (Android ARM64, "
+        f"{engine} (Android ARM64, "
         f"{info['fork'][:12]}/{info['android'][:12]}"
         + (", dirty" if info["android_dirty"] or info["fork_dirty"] else "") + ")")
     return info
@@ -86,13 +100,14 @@ def dependencies(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--mainline", type=Path, help="isolated OrcaSlicer 2.5.4 checkout")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--deps", type=Path)
     parser.add_argument("--build", type=Path)
     parser.add_argument("--header", type=Path)
     parser.add_argument("--artifact", action="append", type=Path, default=[])
     args = parser.parse_args()
-    record = identity(args.root.resolve())
+    record = identity(args.root.resolve(), args.mainline)
     if args.artifact:
         record["observed_artifacts"] = [artifact(p) for p in args.artifact]
     if args.deps:
@@ -114,7 +129,15 @@ def main():
             compiler_files[0].read_text("utf8"), re.M))
         record["flags"] = dict(re.findall(
             r"^(ANDROID_ABI|ANDROID_PLATFORM|ANDROID_STL|CMAKE_BUILD_TYPE|CMAKE_TOOLCHAIN_FILE|"
-            r"CMAKE_CXX_FLAGS_RELEASE|SLICER_BACKEND):[^=]+=(.*)$", cache.read_text("utf8"), re.M))
+            r"CMAKE_CXX_FLAGS_RELEASE|SLICER_BACKEND|ORCA_MAINLINE_DIR|ORCA_MAINLINE_CGAL_INCLUDE):[^=]+=(.*)$",
+            cache.read_text("utf8"), re.M))
+        configured = record["flags"].get("ORCA_MAINLINE_DIR")
+        if (Path(configured).resolve() if configured else None) != (
+                args.mainline.resolve() if args.mainline else None):
+            raise ValueError("--mainline must match ORCA_MAINLINE_DIR in the build cache")
+        if not configured:
+            record["flags"].pop("ORCA_MAINLINE_DIR", None)
+            record["flags"].pop("ORCA_MAINLINE_CGAL_INCLUDE", None)
     args.output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf8")
     if args.header:
         header = '#pragma once\n#define ANDROID_ORCA_VERSION ' + json.dumps(record["runtime"]) + '\n'
