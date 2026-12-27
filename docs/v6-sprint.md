@@ -23,8 +23,29 @@ Gradle reused cached JVM results. On the Pixel 9a running Android 17, NativeLibr
 | `9fee2145` | Machine summary, adaptive Prepare inspector, scoped transforms and discard protection |
 | `c7a0d93f` | Catalogue search, step recovery, sampled preview explanation, shared layer intervals and direct layer entry |
 | `d02f19c7` through `8935c075` | Source provenance, native build integration and [Snapmaker port ledger](orca-v6-port.md). The packaged engine remains unchanged. |
+| `cd4ce77a` | Protect Smart Paint drafts, undo edits across views, separate slot selection from preset changes |
+| `b37b322f`, `b0614c32`, `75fc0f78` | Search settings, inspect sources, validate numeric drafts, preserve fractional values and confirm reset |
+| `7a55fee7`, `1d1bdb23` | Prioritize printer setup, expose headings, label printer actions and confirm removal |
+| `ea413354` | [Mainline 2.5.4 feasibility](orca-mainline-feasibility.md). Keep the U1 fork while mainline tower grouping and mixer semantics diverge. |
+| `845afd83` | [Pixel fixture measurements](v6-engine-baseline.json) from the current packaged binary |
 
 2,455 JVM tests passed through Prepare, then 2,456 including catalogue search. The latter also compiled the Android tests. Five native provenance tests passed. Early runs that overlapped source edits and APK packaging failed during test compilation and DEX caching. Use one packaging operation at a time per checkout.
+
+## Integrated verification
+
+At the printer safeguards checkpoint the full JVM suite passed 2,473 tests. The Pixel 9a ran these targeted groups over successive builds. Counts overlap. No physical printer was used.
+
+| Group | Passed |
+|---|---:|
+| Original JNI symbols and correctness | 26 |
+| Prepare and Preview view model, job deletion, missing profile and mapping layout | 29 |
+| Workspace, backup, mapping layout and engine fixtures | 14 |
+| Smart Paint, recovery, ColorMix, generic machines, job migration and workspace | 51 |
+| Printer editing, removal and workspace after final changes | 27 |
+
+On the Pixel, tapping the offline machine summary opened the printer list directly. The debug APK at `app/build/outputs/v6/u1-slicer-v6-sprint-debug.apk` passed the page-size and native extraction checks. It keeps version 5.0.15 (515) and the existing JNI library. SHA-256 is `5c85775824a34857fe13187ae87d1dc0ea44f3eaeaaa2640116ee4f93e00b79f`.
+
+Run `com.u1.slicer.slicing.EngineComparisonTest` on both APKs and capture the three `V6EngineComparison` JSON records from the test device log. Compare by fixture. Timing varies across runs. Command digests exclude comments and blank lines. These are single-extruder tests and no explicit tool changes occurred in the baseline. The raw multipart import auto-centred geometry outside the bed and logged a relative extrusion warning. It exercises the bridge only and must never be printed. Compare production 3MF processing, multi-tool, tower, ColorMix and printer macros separately before promotion.
 
 ## Native build handoff
 
