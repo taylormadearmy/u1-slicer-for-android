@@ -1,0 +1,207 @@
+diff --git a/src/libslic3r/MultiMaterialSegmentation.cpp b/src/libslic3r/MultiMaterialSegmentation.cpp
+index 79ae7e2..1cc119e 100644
+--- a/src/libslic3r/MultiMaterialSegmentation.cpp
++++ b/src/libslic3r/MultiMaterialSegmentation.cpp
+@@ -6,6 +6,8 @@
+ #include "Geometry/VoronoiOffset.hpp"
+ #include "Geometry/Voronoi.hpp"
+ #include "Flow.hpp"
++#include "FilamentMixer.hpp"
++#include "TriangleSelector.hpp"
+ #include "ExPolygon.hpp"
+ #include "Layer.hpp"
+ #include "Point.hpp"
+@@ -1243,6 +1245,16 @@ static int color_penetration_layers(const ConfigOptionInt &penetration_layers, c
+     return penetration_layers.value > 0 ? penetration_layers.value : shell_layers.value;
+ }
+ 
++static indexed_triangle_set projection_facets(const ModelVolume &mv, const ModelVolumeFacetsInfo &info,
++                                              EnforcerBlockerType state, bool strict)
++{
++    TriangleSelector selector(mv.mesh());
++    selector.deserialize(info.facets_annotation.get_data(), false);
++    if (info.fold_h2c)
++        selector.fold_h2c_states();
++    return strict ? selector.get_facets_strict(state) : selector.get_facets(state);
++}
++
+ // Returns segmentation of top and bottom layers based on painting in segmentation gizmos.
+ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_layers(const PrintObject                                               &print_object,
+                                                                                       const std::vector<ExPolygons>                                   &input_expolygons,
+@@ -1277,7 +1289,7 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
+             if (mv->is_model_part()) {
+                 const Transform3d volume_trafo = object_trafo * mv->get_matrix();
+                 for (size_t extruder_idx = 0; extruder_idx < num_facets_states; ++extruder_idx) {
+-                    const indexed_triangle_set painted = extract_facets_info(*mv).facets_annotation.get_facets_strict(*mv, EnforcerBlockerType(extruder_idx));
++                    const indexed_triangle_set painted = projection_facets(*mv, extract_facets_info(*mv), EnforcerBlockerType(extruder_idx), true);
+ #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
+                     {
+                         static int iRun = 0;
+@@ -2268,7 +2280,7 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject
+         tbb::parallel_for(tbb::blocked_range<size_t>(1, num_facets_states), [&mv, &object_trafo, &facets_info, &layers, &edge_grids, &painted_lines, &painted_lines_mutex, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+             for (size_t extruder_idx = range.begin(); extruder_idx < range.end(); ++extruder_idx) {
+                 throw_on_cancel_callback();
+-                const indexed_triangle_set custom_facets = facets_info.facets_annotation.get_facets(*mv, EnforcerBlockerType(extruder_idx));
++                const indexed_triangle_set custom_facets = projection_facets(*mv, facets_info, EnforcerBlockerType(extruder_idx), false);
+                 if (!mv->is_model_part() || custom_facets.indices.empty())
+                     continue;
+ 
+@@ -2475,8 +2487,11 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
+     const float  interlocking_depth = float(print_object.config().mmu_segmented_region_interlocking_depth.value);
+     const bool   interlocking_beam  = print_object.config().interlocking_beam.value;
+ 
+-    const auto extract_facets_info = [](const ModelVolume &mv) -> ModelVolumeFacetsInfo {
+-        return {mv.mmu_segmentation_facets, mv.is_mm_painted(), false};
++    const auto &config = print_object.print()->config();
++    const bool fold_h2c = TriangleSelector::use_h2c_aliases(config.filament_diameter.size(),
++                                                           has_any_mixed_filament(config.filament_is_mixed.values));
++    const auto extract_facets_info = [fold_h2c](const ModelVolume &mv) -> ModelVolumeFacetsInfo {
++        return {mv.mmu_segmentation_facets, mv.is_mm_painted(), false, fold_h2c};
+     };
+ 
+     return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, max_width, interlocking_depth, interlocking_beam, IncludeTopAndBottomLayers::Yes, throw_on_cancel_callback);
+diff --git a/src/libslic3r/MultiMaterialSegmentation.hpp b/src/libslic3r/MultiMaterialSegmentation.hpp
+index 6b230e8..9729810 100644
+--- a/src/libslic3r/MultiMaterialSegmentation.hpp
++++ b/src/libslic3r/MultiMaterialSegmentation.hpp
+@@ -45,6 +45,7 @@ struct ModelVolumeFacetsInfo {
+     const bool              is_painted;
+     // Indicate if the default extruder (TriangleStateType::NONE) should be replaced with the volume extruder.
+     const bool              replace_default_extruder;
++    bool                    fold_h2c = false;
+ };
+ 
+ // Returns segmentation based on painting in segmentation gizmos.
+diff --git a/src/libslic3r/PrintApply.cpp b/src/libslic3r/PrintApply.cpp
+index 38cf696..9f08e61 100644
+--- a/src/libslic3r/PrintApply.cpp
++++ b/src/libslic3r/PrintApply.cpp
+@@ -1699,6 +1699,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
+     // which should be stopped if print_diff is not empty.
+     size_t num_extruders  = m_config.filament_diameter.size();
+     bool   num_extruders_changed  = false;
++    const auto use_h2c_aliases = [this] {
++        return TriangleSelector::use_h2c_aliases(m_config.filament_diameter.size(),
++                                                 has_any_mixed_filament(m_config.filament_is_mixed.values));
++    };
++    const bool previous_h2c = use_h2c_aliases();
+     if (! full_config_diff.empty()) {
+         //BBS: add more logs
+         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: found full_config_diff changed.")%__LINE__;
+@@ -1742,6 +1747,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
+         m_config.apply(filament_overrides);
+     }
+ 
++    const bool fold_h2c = use_h2c_aliases();
+     ModelObjectStatusDB model_object_status_db;
+ 
+     // 1) Synchronize model objects.
+@@ -1870,7 +1876,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
+         // Only volume IDs, volume types, transformation matrices and their order are checked, configuration and other parameters are NOT checked.
+         bool solid_or_modifier_differ   = model_volume_list_changed(model_object, model_object_new, solid_or_modifier_types) ||
+                                           model_mmu_segmentation_data_changed(model_object, model_object_new) ||
+-                                          (model_object_new.is_mm_painted() && num_extruders_changed) ||
++                                          (model_object_new.is_mm_painted() && (num_extruders_changed || previous_h2c != fold_h2c)) ||
+                                           model_fuzzy_skin_data_changed(model_object, model_object_new);
+         bool supports_differ            = model_volume_list_changed(model_object, model_object_new, ModelVolumeType::SUPPORT_BLOCKER) ||
+                                           model_volume_list_changed(model_object, model_object_new, ModelVolumeType::SUPPORT_ENFORCER);
+@@ -2163,8 +2169,16 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
+             }
+ 
+             for (size_t state_idx = static_cast<size_t>(EnforcerBlockerType::Extruder1); state_idx < used_facet_states.size(); ++state_idx) {
+-                if (used_facet_states[state_idx])
+-                    painting_extruders.emplace_back(state_idx);
++                if (!used_facet_states[state_idx])
++                    continue;
++                const size_t channel = fold_h2c ? TriangleSelector::h2c_channel(state_idx) : state_idx;
++                if (channel <= num_extruders)
++                    painting_extruders.emplace_back(static_cast<unsigned int>(channel));
++            }
++            if (fold_h2c) {
++                // A channel may have both direct and aliased paint.
++                std::sort(painting_extruders.begin(), painting_extruders.end());
++                painting_extruders.erase(std::unique(painting_extruders.begin(), painting_extruders.end()), painting_extruders.end());
+             }
+         }
+         if (model_object_status.print_object_regions_status == ModelObjectStatus::PrintObjectRegionsStatus::Valid) {
+diff --git a/src/libslic3r/TriangleSelector.cpp b/src/libslic3r/TriangleSelector.cpp
+index 3944a3c..d26405a 100644
+--- a/src/libslic3r/TriangleSelector.cpp
++++ b/src/libslic3r/TriangleSelector.cpp
+@@ -1325,6 +1325,15 @@ void TriangleSelector::garbage_collect()
+     m_free_vertices_head = -1;
+ }
+ 
++// Only used on temporary MMU projection selectors. Keep serialized paint and
++// other selector users (including fuzzy skin and support) in their own space.
++void TriangleSelector::fold_h2c_states()
++{
++    for (Triangle &tr : m_triangles)
++        if (tr.valid() && !tr.is_split())
++            tr.set_state(EnforcerBlockerType(h2c_channel(size_t(tr.get_state()))));
++}
++
+ void TriangleSelector::remap_triangle_state(const EnforcerBlockerStateMap& state_map)
+ {
+     if (m_triangles.empty())
+diff --git a/src/libslic3r/TriangleSelector.hpp b/src/libslic3r/TriangleSelector.hpp
+index 46ebfb9..7ce2c28 100644
+--- a/src/libslic3r/TriangleSelector.hpp
++++ b/src/libslic3r/TriangleSelector.hpp
+@@ -406,6 +406,18 @@ public:
+     // First vector contains pairs of (triangle index, first bit in the second vector).
+     TriangleSplittingData serialize() const;
+ 
++    // H2C uses a second bank of four paint states for the same four channels.
++    // Mainline includes virtual mixed slots in filament_diameter.
++    static constexpr bool use_h2c_aliases(size_t slots, bool has_mixes)
++    {
++        return slots > 1 && slots <= 4 && !has_mixes;
++    }
++    static constexpr size_t h2c_channel(size_t state)
++    {
++        return state >= 5 && state <= 8 ? state - 4 : state;
++    }
++    void fold_h2c_states();
++
+     // Load serialized data. Assumes that correct mesh is loaded.
+     void deserialize(const TriangleSplittingData& data,
+                      bool                         needs_reset = true,
+diff --git a/tests/libslic3r/test_3mf.cpp b/tests/libslic3r/test_3mf.cpp
+index d1f9885..3f94ffc 100644
+--- a/tests/libslic3r/test_3mf.cpp
++++ b/tests/libslic3r/test_3mf.cpp
+@@ -684,6 +684,33 @@ TEST_CASE("A project with malformed paint data loads without the damaged facet",
+     REQUIRE(selector.num_facets(EnforcerBlockerType::Extruder3) == 1);
+ }
+ 
++TEST_CASE("H2C paint aliases are local to small unmixed palettes", "[TriangleSelector][MMUPaint]")
++{
++    const TriangleMesh mesh = make_cube(10., 10., 10.);
++    TriangleSelector source(mesh);
++    source.set_facet(0, EnforcerBlockerType::Extruder2);
++    source.set_facet(1, EnforcerBlockerType::Extruder6);
++    const auto data = source.serialize();
++    auto check = [&](size_t slots, bool mixed, size_t expected_two) {
++        TriangleSelector selector(mesh);
++        selector.deserialize(data, false);
++        if (TriangleSelector::use_h2c_aliases(slots, mixed))
++            selector.fold_h2c_states();
++        CHECK(selector.get_facets(EnforcerBlockerType::Extruder2).indices.size() == expected_two);
++        CHECK(selector.get_facets_strict(EnforcerBlockerType::Extruder2).indices.size() == expected_two);
++        CHECK(selector.get_facets(EnforcerBlockerType::Extruder6).indices.size() == 2 - expected_two);
++        CHECK(selector.get_facets_strict(EnforcerBlockerType::Extruder6).indices.size() == 2 - expected_two);
++    };
++    check(4, false, 2);
++    check(11, false, 1);
++    check(4, true, 1);
++    check(6, true, 1);
++    CHECK(TriangleSelector::h2c_channel(0) == 0);
++    CHECK(TriangleSelector::h2c_channel(5) == 1);
++    CHECK(TriangleSelector::h2c_channel(8) == 4);
++    CHECK(TriangleSelector::h2c_channel(9) == 9);
++}
++
+ // Paints `triangles` of `volume` on texture displacement layer slot `slot`.
+ static void paint_texture_slot(ModelVolume& volume, int slot, std::initializer_list<int> triangles)
+ {
