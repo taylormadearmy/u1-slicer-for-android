@@ -3052,7 +3052,7 @@ fun PreviewScreen(
                         s.message,
                         onRetry = { onNavigatePrepare() },
                         onResetAndRetry = {
-                            viewModel.resetAppState()
+                            viewModel.recoverFromClipperError()
                             onNavigatePrepare()
                         },
                         onRestart = { viewModel.restartApp() },
@@ -4217,7 +4217,7 @@ fun ErrorCard(
                             containerColor = MaterialTheme.colorScheme.error
                         )
                     ) {
-                        Text("Reset & Retry")
+                        Text("Reload model")
                     }
                 } else {
                     Button(

@@ -7502,7 +7502,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             return SliceOutputValidation(
                 parsedGcode = null,
                 summary = baseSummary,
-                errorMessage = "Slicing produced no usable G-code output.\n\nTry Reset App State and slice again."
+                errorMessage = "Slicing produced no usable G-code output.\n\nReload the model and slice again."
             )
         }
 
@@ -7593,11 +7593,11 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 !dialectValidation.isValid ->
                     "Slicing produced G-code incompatible with the selected printer.\n\n${dialectValidation.describe()}."
                 GcodeValidator.isEffectivelyEmpty(outputSummary) ->
-                    "Slicing produced empty or invalid output.\n\nThe generated G-code did not contain any printable model extrusion. Try Reset App State and slice again."
+                    "Slicing produced empty or invalid output.\n\nThe generated G-code did not contain any printable model extrusion. Reload the model and slice again."
                 GcodeValidator.hasSuspiciousModelGeometry(outputSummary) ->
-                    "Slicing produced invalid output.\n\nThe generated model extrusion contained impossible coordinates. Try Reset App State and slice again."
+                    "Slicing produced invalid output.\n\nThe generated model extrusion contained impossible coordinates. Reload the model and slice again."
                 overlapsExpectedModelFootprint == false ->
-                    "Slicing produced invalid output.\n\nThe generated model extrusion did not overlap the expected model footprint. Try Reset App State and slice again."
+                    "Slicing produced invalid output.\n\nThe generated model extrusion did not overlap the expected model footprint. Reload the model and slice again."
                 else -> null
             }
 
@@ -7612,7 +7612,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 summary = baseSummary + mapOf(
                     "parseError" to (t.message ?: t.javaClass.simpleName)
                 ),
-                errorMessage = "Slicing produced unreadable G-code output.\n\nTry Reset App State and slice again."
+                errorMessage = "Slicing produced unreadable G-code output.\n\nReload the model and slice again."
             )
         }
     }
@@ -8670,40 +8670,6 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         }
         _sessionResumeOffer.value = null
         lastSliceJobId = null
-    }
-
-    private fun deleteRecursivelyCount(file: File): Int {
-        if (!file.exists()) return 0
-        var count = 0
-        if (file.isDirectory) {
-            file.listFiles()?.forEach { child ->
-                count += deleteRecursivelyCount(child)
-            }
-        }
-        if (file.delete()) count++
-        return count
-    }
-
-    fun resetAppState(): Int {
-        val ctx = getApplication<Application>()
-        val filesCleared = deleteRecursivelyCount(ctx.filesDir)
-        val cacheCleared = deleteRecursivelyCount(ctx.cacheDir)
-        diagnostics.consumePendingUpgradeMarker()
-        diagnostics.consumeClipperRecoveryPending()
-        diagnostics.consumeSliceInProgressMarker()
-        val count = filesCleared + cacheCleared
-        native.clearModel()
-        clearModel()
-        diagnostics.recordEvent(
-            "manual_reset_app_state",
-            mapOf(
-                "filesCleared" to filesCleared,
-                "cacheCleared" to cacheCleared,
-                "totalCleared" to count
-            )
-        )
-        android.os.Process.killProcess(android.os.Process.myPid())
-        return count
     }
 
     fun loadProfile(path: String) {

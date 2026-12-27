@@ -700,27 +700,45 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp)
                 ) { Text("Share Diagnostics") }
 
+                var confirmCleanup by remember { mutableStateOf(false) }
+                var cleaning by remember { mutableStateOf(false) }
+                var cleanupStatus by remember { mutableStateOf<String?>(null) }
                 OutlinedButton(
-                    onClick = {
-                        val count = viewModel.resetAppState()
-                        backupStatus = if (count > 0) {
-                            "Reset app state and cleared $count files/directories"
-                        } else {
-                            "Reset app state"
-                        }
-                    },
+                    enabled = !cleaning,
+                    onClick = { confirmCleanup = true },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Clear temporary slicing files") }
+                cleanupStatus?.let { Text(it) }
+                if (confirmCleanup) {
+                    AlertDialog(
+                        onDismissRequest = { confirmCleanup = false },
+                        title = { Text("Clear temporary slicing files?") },
+                        text = { Text("Remove only leftover machine validation files and filament import copies from previous runs. Saved jobs, settings and current work stay intact. No restart needed.") },
+                        dismissButton = {
+                            TextButton(onClick = { confirmCleanup = false }) { Text("Cancel") }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmCleanup = false
+                                cleaning = true
+                                cleanupStatus = null
+                                scope.launch {
+                                    cleanupStatus = withContext(Dispatchers.IO) {
+                                        val started = System.currentTimeMillis() -
+                                            (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
+                                        clearTemporarySlices(context.cacheDir, started, busy = {
+                                            viewModel.state.value is SlicerViewModel.SlicerState.Slicing ||
+                                                printerViewModel?.sendingState?.value == PrinterViewModel.SendingState.Preparing ||
+                                                printerViewModel?.sendingState?.value == PrinterViewModel.SendingState.Uploading
+                                        })
+                                    }
+                                    cleaning = false
+                                }
+                            }) { Text("Clear files") }
+                        }
                     )
-                ) { Text("Reset App State") }
-
-                Text(
-                    "Clears generated files, cache, and recovery markers, then closes the app. Reopen it afterward if slicing fails after an update.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                )
+                }
             }
 
             // ---- Smart Paint (renamed from AI Paint in fix34) ----
