@@ -1,0 +1,27 @@
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index 6e0dacc9..bea6b3c5 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -8678,6 +8678,22 @@ void GCode::append_full_config(const Print &print, std::string &str)
+             throw Slic3r::SlicingError(_(L("Flush volumes matrix do not match to the correct size!")));
+         }
+     }
++    // Android ColorMix appends virtual slots to the physical palette.
++    // Their planning temperatures are inherited from a real component.
++    // Export only real filament temperatures for Android's G-code consumers.
++    if (!print.config().mixed_filament_definitions.value.empty()) {
++        const auto &mixed = print.config().filament_is_mixed.values;
++        size_t physical = mixed.size();
++        while (physical > 0 && mixed[physical - 1])
++            --physical;
++        if (physical > 0 && physical < mixed.size()) {
++            for (const char *key : {"nozzle_temperature", "nozzle_temperature_initial_layer"}) {
++                auto &temps = cfg.option<ConfigOptionInts>(key)->values;
++                if (temps.size() == mixed.size())
++                    temps.resize(physical);
++            }
++        }
++    }
+     // filament_map_2 (the per-filament (extruder x volume-type) slot map) is computed during apply /
+     // write-back and lives in the applied print config only; the pre-expansion snapshot this dump is
+     // built from still carries the registered default. Copy the real values so the header line is

@@ -64,20 +64,55 @@ class MainlinePilotTest {
             lib.clearModel()
             assertTrue(lib.loadModel(file.absolutePath))
             for ((job, reason) in listOf(
-                base.copy(extruderCount = 2) to "single-tool",
-                base.copy(wipeTowerEnabled = true) to "single-tool",
-                base.copy(supportFilament = 2) to "single-tool",
-                base.copy(supportInterfaceFilament = 2) to "single-tool",
+                base.copy(supportFilament = 2) to "Support tool",
+                base.copy(supportInterfaceFilament = 2) to "Support tool",
                 base.copy(mixedFilamentDefinitions = "test-mix") to "ColorMix"
             )) {
                 val result = requireNotNull(lib.slice(job))
                 assertTrue(result.errorMessage, !result.success && result.errorMessage.contains(reason))
+            }
+            for (tower in listOf(false, true)) {
+                val dual = requireNotNull(lib.slice(base.copy(extruderCount = 2, wipeTowerEnabled = tower)))
+                assertTrue(dual.errorMessage, dual.success && dual.totalLayers > 0)
             }
             val result = requireNotNull(lib.slice(base))
             assertTrue(result.errorMessage, result.success && result.totalLayers > 0)
             assertTrue(File(result.gcodePath).useLines { lines ->
                 lines.none { it.trim().matches(Regex("T[1-9][0-9]*(\\s.*)?")) }
             })
+        } finally {
+            lib.clearModel()
+            file.delete()
+        }
+    }
+
+    @Test fun recipesValidateComponentsAndRetainSeparateVirtualSlots() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val lib = NativeLibrary()
+        val file = File.createTempFile("recipes", ".stl", inst.targetContext.cacheDir)
+        try {
+            inst.context.assets.open("tetrahedron.stl").use { input ->
+                file.outputStream().use { input.copyTo(it) }
+            }
+            lib.clearModel()
+            assertTrue(lib.loadModel(file.absolutePath))
+            val base = SlicingIntegrationTest.DEFAULT_CONFIG.copy(extruderCount = 4)
+            for (recipe in listOf(
+                "1,5,1,50", "2,2,1,50", "1,2,1,101", "1,2,1,50;",
+                "1,2,1,1,30,0,g123,w70/30", "1,2,1,1,30,0,g12,w0/0"
+            )) {
+                val result = requireNotNull(lib.slice(base.copy(mixedFilamentDefinitions = recipe)))
+                assertTrue("$recipe produced ${result.errorMessage}",
+                    !result.success && result.errorMessage.contains("ColorMix"))
+            }
+            val recipe = "1,2,1,50;4,3,1,1,30,0,g432,w50/30/20,t1,f1,i0"
+            val result = requireNotNull(lib.slice(base.copy(mixedFilamentDefinitions = recipe)))
+            assertTrue(result.errorMessage, result.success)
+            val gcode = File(result.gcodePath).readText()
+            assertTrue(gcode.contains("mixed_filament_definitions = $recipe"))
+            assertTrue(gcode.contains("filament_is_mixed = 0,0,0,0,1,1"))
+            assertTrue(gcode.contains("filament_map = 1,2,3,4,1,4"))
+            assertTrue(gcode.lineSequence().none { it.trim().matches(Regex("T[45](\\s.*)?")) })
         } finally {
             lib.clearModel()
             file.delete()

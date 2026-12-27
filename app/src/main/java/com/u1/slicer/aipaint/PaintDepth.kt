@@ -2,7 +2,7 @@ package com.u1.slicer.aipaint
 
 import com.u1.slicer.slice.SlicerTarget
 
-/** Missing keys inherit the process profile. Orca treats a stored zero as surface-only. */
+/** Missing keys inherit the process profile. Smart Paint stores zero for surface-only. */
 data class PaintDepth(val top: Int? = null, val bottom: Int? = null) {
     fun effective(process: PaintDepth = PaintDepth()) = Pair(
         (top ?: process.top ?: 4).coerceAtLeast(1),
@@ -25,7 +25,8 @@ data class PaintDepth(val top: Int? = null, val bottom: Int? = null) {
         const val BOTTOM = "bottom_color_penetration_layers"
 
         fun supported(target: SlicerTarget, version: String) =
-            target == SlicerTarget.SnapmakerU1 && version.startsWith("Snapmaker Orca 2.4.3 (")
+            target == SlicerTarget.SnapmakerU1 && (version.startsWith("Snapmaker Orca 2.4.3 (") ||
+                version.startsWith("Mainline Orca 2.5.4 ("))
 
         fun read(settings: Map<String, Any>?): PaintDepth {
             fun layers(key: String) = settings?.get(key)?.toString()?.trim()?.toIntOrNull()?.takeIf { it >= 0 }

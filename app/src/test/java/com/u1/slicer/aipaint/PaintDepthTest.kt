@@ -6,9 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PaintDepthTest {
-    @Test fun mainlineStillInheritsShellLayersForZeroDepth() {
+    @Test fun mainlineDepthTranslationIsScopedToU1AndExactVersion() {
         val version = "Mainline Orca 2.5.4 (Android ARM64, abc/def, dirty)"
-        assertFalse(PaintDepth.supported(SlicerTarget.SnapmakerU1, version))
+        SlicerTarget.values().forEach {
+            assertEquals(it == SlicerTarget.SnapmakerU1, PaintDepth.supported(it, version))
+        }
+        assertFalse(PaintDepth.supported(SlicerTarget.SnapmakerU1, version.replace("2.5.4", "2.5.40")))
     }
 
     @Test fun onlyU1WithExactCandidateRuntime() {

@@ -20,6 +20,8 @@
 #include "libslic3r/Exception.hpp"
 #if !defined(ANDROID_ORCA_MAINLINE)
 #include "libslic3r/clipper.hpp"
+#else
+#include "mainline_mix.hpp"
 #endif
 
 // =============================================================================
@@ -345,7 +347,6 @@ static void applyBambuConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const Slice
     apply_bools("enable_pressure_advance", config.filament_enable_pressure_advance);
     apply_floats("pressure_advance", config.filament_pressure_advances);
     apply_floats("filament_minimal_purge_on_wipe_tower", config.filament_minimal_purge_on_wipe_tower);
-    apply_ints("nozzle_temperature_initial_layer", config.filament_nozzle_temp_initial_layers);
     apply_ints("hot_plate_temp_initial_layer", config.filament_bed_temp_initial_layers);
     apply_floats("filament_cost", config.filament_costs);
 
@@ -393,6 +394,8 @@ static void applyBambuConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const Slice
         dpc.set_key_value("nozzle_temperature", new Slic3r::ConfigOptionInts(values));
         dpc.set_key_value("nozzle_temperature_initial_layer", new Slic3r::ConfigOptionInts(std::move(values)));
     }
+
+    apply_ints("nozzle_temperature_initial_layer", config.filament_nozzle_temp_initial_layers);
 
     // The target may supply a corrected tower location through SliceConfig.
     // Do not overwrite imported enable/shape settings unless the user enabled it.
@@ -1128,21 +1131,19 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
 
     try {
 #ifdef ANDROID_ORCA_MAINLINE
-        // The Android ColorMix wire format and Snapmaker's tower grouping
-        // have no validated mainline equivalents. Never silently drop them.
-        if (!config.mixed_filament_definitions.empty() || model_config.has("mixed_filament_definitions"))
-            throw std::runtime_error("ColorMix requires the Snapmaker engine in this experimental build.");
-        if (config.extruder_count != 1 || config.wipe_tower_enabled ||
-            config.support_filament > 1 || config.support_interface_filament > 1)
-            throw std::runtime_error("This experimental Orca build supports single-tool slicing without a tower only.");
-        // Print::apply can normalize out-of-range assignments to the first
-        // tool. Check the original model before that loses the user's intent.
-        if (model.is_mm_painted())
-            throw std::runtime_error("Painted projects require the Snapmaker engine in this experimental build.");
-        for (const auto* object : model.objects)
-            for (const auto* volume : object->volumes)
-                if (volume->extruder_id() > 1)
-                    throw std::runtime_error("This experimental Orca build cannot slice a project using additional tools.");
+        if (config.extruder_count < 1 || config.support_filament > config.extruder_count ||
+            config.support_interface_filament > config.extruder_count)
+            throw std::runtime_error("Support tool exceeds the selected tool count.");
+        if (config.extruder_count == 1) {
+            // Print::apply can normalize out-of-range assignments to the first
+            // tool. Check the original model before that loses the user's intent.
+            if (model.is_mm_painted())
+                throw std::runtime_error("Painted projects require multiple configured tools.");
+            for (const auto* object : model.objects)
+                for (const auto* volume : object->volumes)
+                    if (volume->extruder_id() > 1)
+                        throw std::runtime_error("This experimental Orca build cannot slice a project using additional tools.");
+        }
 #endif
         diagnostics_clear_trace_buffer();
         // diagnostics_clear_trace_buffer is defined in sapil.h (not in Clipper namespace for orca backend)
@@ -1548,12 +1549,23 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
         }
 
         // Smart Paint exports may carry only palette and depth, without machine templates.
+#ifdef ANDROID_ORCA_MAINLINE
+        if (is_snapmaker_family) {
+            // Smart Paint stores zero for the surface layer alone. In mainline
+            // zero inherits the shell thickness, so translate only explicit keys.
+            for (const char* key : {"top_color_penetration_layers", "bottom_color_penetration_layers"}) {
+                if (const auto* opt = model_config.option<Slic3r::ConfigOptionInt>(key))
+                    dpc.set_key_value(key, new Slic3r::ConfigOptionInt(std::max(1, opt->value)));
+            }
+        }
+#else
         if (is_snapmaker_family && getCoreVersion().rfind("Snapmaker Orca 2.4.3 (", 0) == 0) {
             for (const char* key : {"top_color_penetration_layers", "bottom_color_penetration_layers"}) {
                 if (const auto* opt = model_config.option(key))
                     dpc.set_key_value(key, opt->clone());
             }
         }
+#endif
 
         // Step 2: Apply target hardware defaults + JNI user settings.  The
         // Bambu branch is isolated inside applyConfigToPrusa; U1 retains its
@@ -1845,21 +1857,11 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
         // labels use Klipper. Never accept this target decision from a 3MF.
         dpc.set_key_value("android_u1_object_labels",
             new Slic3r::ConfigOptionBool(config.machine_target == "SNAPMAKER_U1"));
-        // Imported profiles can override the initial SliceConfig.
-        if (auto* tower = dpc.option<Slic3r::ConfigOptionBool>("enable_prime_tower"); tower && tower->value)
-            throw std::runtime_error("This experimental Orca build cannot use an embedded prime tower.");
-        for (const char* key : {"support_filament", "support_interface_filament"})
-            if (auto* support = dpc.option<Slic3r::ConfigOptionInt>(key); support && support->value > 1)
-                throw std::runtime_error("This experimental Orca build cannot use additional support tools.");
+        configureMainlineTools(dpc, config.machine_target, model_config, model,
+                               !config.mixed_filament_definitions.empty());
 #endif
         // Apply the config to the print
         print.apply(model, dpc);
-#ifdef ANDROID_ORCA_MAINLINE
-        for (unsigned int tool : print.extruders(/*conside_custom_gcode=*/true)) {
-            if (tool != 0)
-                throw std::runtime_error("This experimental Orca build cannot slice a project using additional tools.");
-        }
-#endif
         diagnostics_record_native_event("slice_native_model_snapshot", buildNativeModelSnapshot(model));
 
         // Checkpoint 1: validate wipe_tower_y immediately after config apply
