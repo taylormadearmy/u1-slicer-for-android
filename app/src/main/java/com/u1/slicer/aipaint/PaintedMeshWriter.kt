@@ -45,7 +45,8 @@ object PaintedMeshWriter {
         regions: List<AiRegion>,
         outputFile: File,
         printerColours: List<String>? = null,
-        mixDisplayColours: List<String> = emptyList()
+        mixDisplayColours: List<String> = emptyList(),
+        paintDepth: PaintDepth = PaintDepth(),
     ) {
         // M3-B full-spectrum load-path fix: a "mix slot" is a VIRTUAL filament (paint state
         // >= numPhysical + 1). When ANY triangle is painted to a mix slot, the painted 3MF
@@ -87,6 +88,7 @@ object PaintedMeshWriter {
             zip.write(
                 buildProjectSettings(
                     regions, printerColours, mixDisplayColours,
+                    paintDepth = paintDepth,
                     fullSpectrumPhysicalCount = if (usesMixSlot) physicalCount else null,
                 ).toByteArray()
             )
@@ -193,6 +195,7 @@ object PaintedMeshWriter {
         printerColours: List<String>? = null,
         @Suppress("UNUSED_PARAMETER") mixDisplayColours: List<String> = emptyList(),
         fullSpectrumPhysicalCount: Int? = null,
+        paintDepth: PaintDepth = PaintDepth(),
     ): String {
         // M3-B mix-blend fix (Route K): filament_colour MUST list ONLY the physical
         // filaments (one per region = 4 on the U1). It must NOT include the mix
@@ -236,6 +239,9 @@ object PaintedMeshWriter {
         // count are VIRTUAL mix filaments and must NOT inflate the canonical /
         // num_physical filament list. Omitted when no mix slot is painted so ordinary
         // SEMM/painted exports are unaffected.
+        val depthJson = paintDepth.settings().entries.joinToString("") { (key, value) ->
+            ",\n  \"$key\": \"$value\""
+        }
         val markerJson = fullSpectrumPhysicalCount
             ?.let { ",\n  \"full_spectrum_physical_count\": \"$it\"" }
             .orEmpty()
@@ -243,7 +249,7 @@ object PaintedMeshWriter {
   "filament_colour": [$coloursJson],
   "filament_type": [$typesJson],
   "filament_settings_id": [$settingsIdJson],
-  "filament_count": "$n"$markerJson
+  "filament_count": "$n"$markerJson$depthJson
 }"""
     }
 

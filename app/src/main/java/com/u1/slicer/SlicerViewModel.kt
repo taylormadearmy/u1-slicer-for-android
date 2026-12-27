@@ -1,6 +1,7 @@
 package com.u1.slicer
 
 import com.u1.slicer.data.SparseInfill
+import com.u1.slicer.aipaint.PaintDepth
 import com.u1.slicer.ui.documentDisplayName
 import android.app.ActivityManager
 import android.app.Application
@@ -5661,7 +5662,10 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 info = info,
                 sourceConfig = sourceConfig,
                 filamentSettings = filamentLibrarySettings,
-                overrides = profileOverrides,
+                // Project paint choices survive re-embedding and take priority over process defaults.
+                overrides = if (PaintDepth.supported(sliceTarget, nativeLib.getCoreVersion())) {
+                    profileOverrides + PaintDepth.read(sourceConfig).settings()
+                } else profileOverrides,
                 targetExtruderCount = targetCount,
                 processProfileKeys = activeProcessKeys,
                 machineProfile = activeMachineProfile.value.takeIf { sliceTarget == SlicerTarget.SnapmakerU1 },

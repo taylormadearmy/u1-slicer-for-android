@@ -203,7 +203,8 @@ class TestCommandReceiver(
                 result.triangleSegments.firstOrNull()?.let { aiVm.setSegmentSlot(it, 1) }
                 slicerViewModel.viewModelScope.launch {
                     try {
-                        val path = aiVm.finalizePainting() ?: error("No painted model")
+                        val depth = com.u1.slicer.aipaint.PaintDepth.read(slicerViewModel.sourceConfig.value)
+                        val path = aiVm.finalizePainting(depth) ?: error("No painted model")
                         slicerViewModel.loadModelFromFile(File(path), preserveDisplayName = result.sourceDisplayName)
                         navigateTo("prepare")
                     } catch (e: Exception) {

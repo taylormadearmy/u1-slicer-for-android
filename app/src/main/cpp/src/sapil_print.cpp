@@ -1528,6 +1528,14 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
             }
         }
 
+        // Smart Paint exports may carry only palette and depth, without machine templates.
+        if (is_snapmaker_family && getCoreVersion().rfind("Snapmaker Orca 2.4.3 (", 0) == 0) {
+            for (const char* key : {"top_color_penetration_layers", "bottom_color_penetration_layers"}) {
+                if (const auto* opt = model_config.option(key))
+                    dpc.set_key_value(key, opt->clone());
+            }
+        }
+
         // Step 2: Apply target hardware defaults + JNI user settings.  The
         // Bambu branch is isolated inside applyConfigToPrusa; U1 retains its
         // established ordering and implementation unchanged.

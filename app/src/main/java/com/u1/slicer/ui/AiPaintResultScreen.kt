@@ -56,6 +56,10 @@ fun AiPaintResultScreen(
     numPhysical: Int = com.u1.slicer.aipaint.SegmentationCascade.TARGET_SLOTS,
     canonicalCount: Int = numPhysical,
     onCreateMix: (() -> Unit)? = null,
+    paintDepth: PaintDepth? = null,
+    processDepth: PaintDepth = PaintDepth(),
+    depthChanged: Boolean = false,
+    onDepthChange: (PaintDepth) -> Unit = {},
     onEditMix: (com.u1.slicer.data.MixedFilamentRow) -> Unit = {},
 ) {
     val mixesAvailable = numPhysical == com.u1.slicer.aipaint.SegmentationCascade.TARGET_SLOTS
@@ -69,7 +73,7 @@ fun AiPaintResultScreen(
     }
     fun request(action: PaintAction) {
         if (applying) return
-        if ((uiState as? AiPaintUiState.Result)?.state?.hasUnsavedChanges == true) pending = action
+        if (depthChanged || (uiState as? AiPaintUiState.Result)?.state?.hasUnsavedChanges == true) pending = action
         else perform(action)
     }
     BackHandler { request(PaintAction.LEAVE) }
@@ -79,8 +83,9 @@ fun AiPaintResultScreen(
             onDismissRequest = { pending = null },
             title = { Text(if (rerun) "Run Smart Paint again?" else "Discard painting?") },
             text = {
-                Text(if (rerun) "Running again replaces region assignments, brush strokes and lasso selections and clears Undo."
-                    else "You will lose unapplied region assignments, brush strokes and lasso selections.")
+                val warning = if (rerun) "Running again replaces region assignments, brush strokes and lasso selections and clears Undo."
+                    else "You will lose unapplied region assignments, brush strokes and lasso selections."
+                Text(if (depthChanged) "$warning Paint depth changes will also be lost." else warning)
             },
             confirmButton = {
                 TextButton(onClick = { perform(action) }) {
@@ -120,6 +125,9 @@ fun AiPaintResultScreen(
                 },
                 actions = {
                     if (uiState is AiPaintUiState.Result) {
+                        if (paintDepth != null) {
+                            PaintDepthButton(paintDepth, processDepth, onDepthChange)
+                        }
                         TextButton(onClick = { request(PaintAction.RERUN) }) { Text("Run again") }
                     }
                 },

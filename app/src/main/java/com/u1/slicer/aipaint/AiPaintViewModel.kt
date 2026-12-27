@@ -593,7 +593,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
      * Dispatchers.IO so the click handler returns immediately and the UI thread stays
      * responsive. Callers in NavGraph use `rememberCoroutineScope().launch { ... }`.
      */
-    suspend fun finalizePainting(): String? {
+    suspend fun finalizePainting(paintDepth: PaintDepth = PaintDepth()): String? {
         val current = _uiState.value as? AiPaintUiState.Result ?: return null
         val state = current.state
         val outFile = File(app.cacheDir, "ai_paint_${System.currentTimeMillis()}.3mf")
@@ -630,6 +630,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
             }
             PaintedMeshWriter.write(
                 exportPositions, regionIds, slotsView, outFile,
+                paintDepth = paintDepth,
                 printerColours = lastPrinterColours,
                 mixDisplayColours = mixDisplayColoursProvider(),
             )

@@ -9,6 +9,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.u1.slicer.NativeLibrary
 import com.u1.slicer.aipaint.AiRegion
+import com.u1.slicer.aipaint.PaintDepth
+import com.u1.slicer.slice.SlicerTarget
 import com.u1.slicer.aipaint.PaintedMeshWriter
 import com.u1.slicer.data.MixedFilamentRow
 import com.u1.slicer.data.SliceConfig
@@ -69,6 +71,67 @@ class PaintedMixTopSurfaceTest {
     @After
     fun teardown() {
         lib.clearModel()
+    }
+
+    @Test
+    fun paintDepth_badgeChangesPhysicalLayersAndPreservesMixTopLines() {
+        org.junit.Assume.assumeTrue(PaintDepth.supported(SlicerTarget.SnapmakerU1, lib.getCoreVersion()))
+        // Closed 24 x 24 x 3 mm badge. White top, cream bottom, black walls.
+        val corners = (0..7).map { i ->
+            listOf(if (i % 4 in 1..2) 24f else 0f, if (i % 4 >= 2) 24f else 0f, if (i >= 4) 3f else 0f)
+        }
+        val positions = listOf(
+            4,5,6, 4,6,7, 0,2,1, 0,3,2,
+            0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7,
+        ).flatMap { corners[it] }.toFloatArray()
+        val palette = listOf("#111111", "#FFFFFF", "#FFFFCC", "#DDFFFF")
+        val slots = palette.mapIndexed { i, colour -> AiRegion(i, "Slot $i", colour) }
+
+        fun sliceBadge(depth: PaintDepth, recipe: String = ""): String {
+            lib.clearModel()
+            val file = File(cacheDir, "depth_badge.3mf")
+            val top = if (recipe.isEmpty()) 1 else 4
+            PaintedMeshWriter.write(
+                positions, intArrayOf(top, top, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0), slots, file,
+                printerColours = palette, paintDepth = depth,
+                mixDisplayColours = if (recipe.isEmpty()) emptyList() else listOf("#EEEEEE"),
+            )
+            assertTrue(lib.loadModel(file.absolutePath))
+            val result = requireNotNull(lib.slice(makeConfig(recipe)))
+            assertTrue(result.errorMessage, result.success)
+            return File(result.gcodePath).readText()
+        }
+
+        fun checkLayers(depth: PaintDepth, top: Int, bottom: Int) {
+            val layers = mutableMapOf<Int, MutableSet<Int>>()
+            var layer = -1
+            var tool = -1
+            var part = false
+            for (line in sliceBadge(depth).lineSequence().map { it.trim() }) {
+                when {
+                    line.startsWith(";LAYER_CHANGE") -> { layer++; part = false }
+                    line.startsWith(";TYPE:") -> part = listOf("surface", "infill", "wall").any {
+                        line.contains(it, ignoreCase = true)
+                    }
+                    line.matches(toolRe) -> tool = line.drop(1).toInt()
+                    part && isExtrudingMove(line) && line.contains('X') ->
+                        layers.getOrPut(tool) { mutableSetOf() }.add(layer)
+                }
+            }
+            Log.i(TAG, "Badge $depth extruding layers $layers")
+            assertTrue("Missing dark body: $layers", layers[0].orEmpty().isNotEmpty())
+            org.junit.Assert.assertEquals("White top $layers", (layer - top + 1..layer).toSet(), layers[1])
+            org.junit.Assert.assertEquals("Cream bottom $layers", (0 until bottom).toSet(), layers[2])
+        }
+        checkLayers(PaintDepth(0, 1), top = 1, bottom = 1)
+        checkLayers(PaintDepth(4, 3), top = 4, bottom = 3)
+
+        val (_, recipe) = SurfaceColorMixTestSupport.buildRecipeAndSlot(
+            listOf(3, 4), listOf(50, 50), MixedFilamentRow.MixDistributionMode.SAME_LAYER_DOTS,
+            canonicalCount = 4, fineTopLines = true,
+        )
+        val tools = perLayerTopTools(sliceBadge(PaintDepth(4, 3), recipe))
+        assertTrue("Expected both mix components on top: $tools", tools.values.any { 2 in it && 3 in it })
     }
 
     private fun asset(name: String): File {

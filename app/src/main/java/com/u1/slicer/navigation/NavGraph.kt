@@ -8,10 +8,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.u1.slicer.aipaint.PaintDepth
 import com.u1.slicer.SlicerViewModel
 import com.u1.slicer.U1SlicerApplication
 import com.u1.slicer.bambu.resolveTargetedSliceConfig
@@ -309,7 +311,25 @@ fun U1NavGraph(
                 )
             }
 
+            val target by viewModel.effectiveSliceTarget.collectAsState()
+            val source by viewModel.sourceConfig.collectAsState()
+            val process by viewModel.activeProcessProfile.collectAsState()
+            val engine = remember { viewModel.nativeLib.getCoreVersion() }
+            val depthEnabled = PaintDepth.supported(target, engine)
+            val imported = remember(source) { PaintDepth.read(source) }
+            val editing = uiState is com.u1.slicer.aipaint.AiPaintUiState.Result
+            var top by rememberSaveable(imported, target, editing) { mutableStateOf(imported.top) }
+            var bottom by rememberSaveable(imported, target, editing) { mutableStateOf(imported.bottom) }
+            val depth = PaintDepth(top, bottom)
+
             AiPaintResultScreen(
+                paintDepth = depth.takeIf { depthEnabled },
+                processDepth = PaintDepth.read(process?.keys),
+                depthChanged = depthEnabled && depth != imported,
+                onDepthChange = {
+                    top = it.top
+                    bottom = it.bottom
+                },
                 uiState = uiState,
                 bedSizeXmm = activeMachineProfile.bedSizeX,
                 bedSizeYmm = activeMachineProfile.bedSizeY,
@@ -329,7 +349,7 @@ fun U1NavGraph(
                     applying = true
                     finalizeScope.launch {
                         try {
-                            val finalPath = checkNotNull(aiVm.finalizePainting())
+                            val finalPath = checkNotNull(aiVm.finalizePainting(if (depthEnabled) depth else imported))
                             val originalDisplayName = (uiState as? com.u1.slicer.aipaint.AiPaintUiState.Result)
                                 ?.state?.sourceDisplayName
                             viewModel.loadModelFromFile(java.io.File(finalPath), preserveDisplayName = originalDisplayName)
