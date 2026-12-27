@@ -17,11 +17,15 @@ class NativeTbbSerialShimTest {
         assertTrue(legacy.isFile)
         assertTrue(oneApi.isFile)
         assertTrue(oneApi.readText().contains("#include <tbb/parallel_for.h>"))
-        assertTrue(cmake.contains("include_directories(BEFORE \"\${EXTERN_DIR}/tbb_serial\")"))
-        assertTrue(
-            printObject.indexOf("#include <tbb/parallel_for.h>") <
-                printObject.indexOf("#include <oneapi/tbb/parallel_for.h>"),
-        )
+        // EXTERN_DIR may be an external dependency cache. The shim must always
+        // come from the same source tree as the Android bridge.
+        val shim = cmake.indexOf("include_directories(BEFORE \"\${CMAKE_CURRENT_SOURCE_DIR}/extern/tbb_serial\")")
+        val fallback = cmake.indexOf("include_directories(\"\${EXTERN_DIR}/tbb/include\")")
+        assertTrue("Missing checkout-local serial shim", shim >= 0)
+        assertTrue("Real TBB must follow the shim", fallback > shim)
+        val legacyInclude = printObject.indexOf("#include <tbb/parallel_for.h>")
+        assertTrue(legacyInclude >= 0)
+        assertTrue(printObject.indexOf("#include <oneapi/tbb/parallel_for.h>") > legacyInclude)
     }
 
     private fun locateNativeRoot(): File {
