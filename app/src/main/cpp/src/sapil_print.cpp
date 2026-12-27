@@ -1135,6 +1135,14 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
         if (config.extruder_count != 1 || config.wipe_tower_enabled ||
             config.support_filament > 1 || config.support_interface_filament > 1)
             throw std::runtime_error("This experimental Orca build supports single-tool slicing without a tower only.");
+        // Print::apply can normalize out-of-range assignments to the first
+        // tool. Check the original model before that loses the user's intent.
+        if (model.is_mm_painted())
+            throw std::runtime_error("Painted projects require the Snapmaker engine in this experimental build.");
+        for (const auto* object : model.objects)
+            for (const auto* volume : object->volumes)
+                if (volume->extruder_id() > 1)
+                    throw std::runtime_error("This experimental Orca build cannot slice a project using additional tools.");
 #endif
         diagnostics_clear_trace_buffer();
         // diagnostics_clear_trace_buffer is defined in sapil.h (not in Clipper namespace for orca backend)
@@ -1832,6 +1840,14 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
             }
         }
 
+#ifdef ANDROID_ORCA_MAINLINE
+        // Imported profiles can override the initial SliceConfig.
+        if (auto* tower = dpc.option<Slic3r::ConfigOptionBool>("enable_prime_tower"); tower && tower->value)
+            throw std::runtime_error("This experimental Orca build cannot use an embedded prime tower.");
+        for (const char* key : {"support_filament", "support_interface_filament"})
+            if (auto* support = dpc.option<Slic3r::ConfigOptionInt>(key); support && support->value > 1)
+                throw std::runtime_error("This experimental Orca build cannot use additional support tools.");
+#endif
         // Apply the config to the print
         print.apply(model, dpc);
 #ifdef ANDROID_ORCA_MAINLINE

@@ -1,0 +1,2 @@
+# Preserve unified diff context lines, including upstream tabs and empty lines.
+*.patch text eol=lf -whitespace

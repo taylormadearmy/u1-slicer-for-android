@@ -59,7 +59,7 @@ Use the project's NDK 26.1.10909125 Release configuration with Android API 26, A
 
 Strip with NDK llvm-strip `--strip-unneeded` into `app/.cxx/v6-mainline/apk/jniLibs/arm64-v8a/libprusaslicer-jni.so`. Build with `./gradlew --init-script scripts/v6-candidate.gradle -Pv6Mainline=true assembleDebug assembleDebugAndroidTest`. The script disables release variants. Use the same flags for connected tests on the dedicated test phone. The debug APK shares the app ID with standard builds.
 
-The pilot built with Clang 17.0.2 has 65 JNI exports and 28,923,464 stripped bytes. Its SHA-256 is `c395f1ea4d8942a190b8f5c1136ddc58abc3853542ee2a7ed3bdb4767cd5fadb`. The library inside the APK matched byte for byte. The APK passed 16 KB LOAD and RELRO checks, dependency checks and extraction manifest validation. Local Android changes were present, so expect a dirty runtime label. The pilot rejects multi-tool, wipe tower and ColorMix jobs and checks the resulting tool plan before processing.
+The pilot built with Clang 17.0.2 has 65 JNI exports and 28,924,424 stripped bytes. Its SHA-256 is `952b3d38330cc64fa838982da96af5e49bb2435613ac516def7f546c28033875`. The library inside the APK matched byte for byte. The APK passed 16 KB LOAD and RELRO checks, dependency checks and extraction manifest validation. Local Android changes were present, so expect a dirty runtime label. The rebuilt pilot (host ed777f44 plus the import checks) rejects painted, multi-tool, wipe tower and ColorMix jobs and checks the resulting tool plan before processing.
 
 ## Outstanding work
 

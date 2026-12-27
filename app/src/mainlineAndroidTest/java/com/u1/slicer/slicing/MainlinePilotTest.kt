@@ -22,6 +22,8 @@ class MainlinePilotTest {
             for ((job, reason) in listOf(
                 base.copy(extruderCount = 2) to "single-tool",
                 base.copy(wipeTowerEnabled = true) to "single-tool",
+                base.copy(supportFilament = 2) to "single-tool",
+                base.copy(supportInterfaceFilament = 2) to "single-tool",
                 base.copy(mixedFilamentDefinitions = "test-mix") to "ColorMix"
             )) {
                 val result = requireNotNull(lib.slice(job))
@@ -32,6 +34,29 @@ class MainlinePilotTest {
             assertTrue(File(result.gcodePath).useLines { lines ->
                 lines.none { it.trim().matches(Regex("T[1-9][0-9]*(\\s.*)?")) }
             })
+        } finally {
+            lib.clearModel()
+            file.delete()
+        }
+    }
+
+    @Test fun importedMaterialsCannotSilentlyCollapseToToolZero() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val lib = NativeLibrary()
+        val file = File.createTempFile("materials", ".3mf", inst.targetContext.cacheDir)
+        try {
+            for ((name, reason) in listOf(
+                "calib-cube-10-dual-colour-merged.3mf" to "additional tools",
+                "Articulated+Fish+(3).3mf" to "Painted projects"
+            )) {
+                lib.clearModel()
+                inst.context.assets.open(name).use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                assertTrue(name, lib.loadModel(file.absolutePath))
+                val result = requireNotNull(lib.slice(SlicingIntegrationTest.DEFAULT_CONFIG))
+                assertTrue("$name: ${result.errorMessage}", !result.success && result.errorMessage.contains(reason))
+            }
         } finally {
             lib.clearModel()
             file.delete()
