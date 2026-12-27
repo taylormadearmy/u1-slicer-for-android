@@ -1,0 +1,678 @@
+diff --git a/src/libslic3r/ColorMix.hpp b/src/libslic3r/ColorMix.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..455ab56209a03059171a0e0f6b352b8a9094d33a
+--- /dev/null
++++ b/src/libslic3r/ColorMix.hpp
+@@ -0,0 +1,122 @@
++#pragma once
++
++#include "PrintConfig.hpp"
++#include "ExtrusionEntity.hpp"
++#include "FilamentMixer.hpp"
++#include <algorithm>
++#include <numeric>
++#include <map>
++#include <sstream>
++#include <cmath>
++
++namespace Slic3r {
++
++// Android stores one row per appended virtual slot. The bridge has already
++// translated the components and normalized weights to Orca's per-slot arrays.
++// Keep the three top-surface options local to this recipe, including the
++// legacy default of stripes when no t token was written.
++struct ColorMix {
++    int mode = 0;
++    bool fine = false;
++    bool glaze = false;
++    std::vector<unsigned int> tools; // 1-based physical filament IDs
++    std::vector<double> ratios;
++    std::vector<unsigned int> stripes;
++
++    // Reduce percentage weights to their shortest cycle and bound the
++    // sequence to the same 48-line limit as the Android 2.4.3 engine.
++    void plan_stripes() {
++        std::vector<int> counts;
++        int divisor = 0;
++        for (double ratio : ratios) {
++            counts.push_back(std::max(1, int(std::round(100. * ratio))));
++            divisor = std::gcd(divisor, counts.back());
++        }
++        for (int &count : counts)
++            count /= divisor;
++        int cycle = std::accumulate(counts.begin(), counts.end(), 0);
++        if (cycle > 48) {
++            for (int &count : counts)
++                count = std::max(1, int(std::round(48. * count / cycle)));
++            cycle = std::accumulate(counts.begin(), counts.end(), 0);
++            while (cycle > 48) {
++                --*std::max_element(counts.begin(), counts.end());
++                --cycle;
++            }
++        }
++        std::vector<int> deficit(counts.size(), 0);
++        stripes.clear();
++        for (int line = 0; line < cycle; ++line) {
++            for (size_t i = 0; i < counts.size(); ++i)
++                deficit[i] += counts[i];
++            auto best = std::max_element(deficit.begin(), deficit.end());
++            stripes.push_back(tools[best - deficit.begin()]);
++            *best -= cycle;
++        }
++    }
++
++    bool splits(ExtrusionRole role) const {
++        return mode != 3 && (role == erTopSolidInfill || (role == erIroning && glaze));
++    }
++};
++
++inline std::map<unsigned int, ColorMix> color_mixes(const PrintConfig &cfg)
++{
++    std::map<unsigned int, ColorMix> result;
++    if (cfg.mixed_filament_definitions.value.empty() || cfg.enable_mixed_color_sublayer.value)
++        return result;
++    const auto &mixed = cfg.filament_is_mixed.values;
++    const auto &ids = cfg.filament_mixed_components.values;
++    const auto &weights = cfg.filament_mixed_sublayer_ratios.values;
++    std::istringstream rows(cfg.mixed_filament_definitions.value);
++    std::string row;
++    for (size_t slot = 0; slot < mixed.size(); ++slot) {
++        if (!mixed[slot])
++            continue;
++        do {
++            if (!std::getline(rows, row, ';'))
++                return result;
++        } while (row.find_first_not_of(" \t\r\n") == std::string::npos);
++        ColorMix mix;
++        std::istringstream fields(row);
++        std::string token;
++        bool enabled = false;
++        for (size_t field = 0; std::getline(fields, token, ','); ++field) {
++            if (field == 2)
++                enabled = token == "1";
++            if (token.size() != 2)
++                continue;
++            if (token[0] == 't' && token[1] >= '0' && token[1] <= '3')
++                mix.mode = token[1] - '0';
++            else if (token[0] == 'f')
++                mix.fine = token[1] == '1';
++            else if (token[0] == 'i')
++                mix.glaze = token[1] == '1';
++        }
++        if (!enabled || slot >= ids.size())
++            continue;
++        const auto tools = parse_mixed_components(ids[slot]);
++        if (tools.size() < 2 || tools.size() > 4)
++            continue;
++        const auto ratios = parse_mixed_ratios(slot < weights.size() ? weights[slot] : "", tools.size());
++        for (size_t i = 0; i < tools.size(); ++i) {
++            unsigned int id = tools[i];
++            if (!id || id > mixed.size() || mixed[id - 1] || !std::isfinite(ratios[i]) || ratios[i] < 0 ||
++                std::find(mix.tools.begin(), mix.tools.end(), id) != mix.tools.end()) {
++                mix.tools.clear();
++                break;
++            }
++            if (ratios[i] > 0) {
++                mix.tools.push_back(id);
++                mix.ratios.push_back(ratios[i]);
++            }
++        }
++        if (mix.tools.size() >= 2) {
++            mix.plan_stripes();
++            result.emplace(slot + 1, std::move(mix));
++        }
++    }
++    return result;
++}
++
++} // namespace Slic3r
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index 1e859f4a83289ec0048218d08c142653813f4195..6e0dacc998d11a9091583e9345eab70124173b6a 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -144,6 +144,7 @@ using namespace std::literals::string_view_literals;
+ #include "Extruder.hpp"
+ #include "ExtrusionEntityCollection.hpp"
+ #include "FilamentMixer.hpp"
++#include "ColorMix.hpp"
+ #include "Format/STEP.hpp"
+ #include "Model.hpp"
+ #include "MultiNozzleUtils.hpp"
+@@ -6623,6 +6624,319 @@ DynamicConfig GCode::timelapse_gcode_config(const Print &print, coordf_t print_z
+     return config;
+ }
+ 
++using ColorMixLines = std::vector<Polyline3>;
++
++static void split_color_mix_dashes(const Polyline3 &src, double split_length, ColorMixLines &out)
++{
++    out.clear();
++    if (!src.is_valid())
++        return;
++    if (split_length <= EPSILON) {
++        out.emplace_back(src);
++        return;
++    }
++
++    Polyline3 remainder = src;
++    while (remainder.is_valid()) {
++        if (remainder.length() <= split_length + EPSILON) {
++            out.emplace_back(std::move(remainder));
++            break;
++        }
++        Polyline3 head;
++        Polyline3 tail;
++        if (!remainder.split_at_length(split_length, &head, &tail) || !head.is_valid() ||
++            (tail.is_valid() && tail.length() >= remainder.length())) {
++            out.emplace_back(std::move(remainder));
++            break;
++        }
++        out.emplace_back(std::move(head));
++        if (!tail.is_valid() || tail.points.size() < 2)
++            break;
++        remainder = std::move(tail);
++    }
++    if (out.empty())
++        out.emplace_back(src);
++}
++
++// Split a polyline into straight runs at direction changes (~45 degree threshold),
++// so each straight top-surface infill line becomes one piece. Sibling of
++// split_color_mix_dashes, but piece boundaries follow the fill
++// geometry instead of a fixed length.
++static void split_polyline_at_direction_changes_for_top_surface(const Polyline3& src, ColorMixLines& out)
++{
++    out.clear();
++    const Points3& pts = src.points;
++    if (pts.size() < 2)
++        return;
++
++    constexpr double k_direction_change_cos = 0.7071; // cos(45 deg)
++    // Duplicate / jitter-point suppression: segments shorter than this carry no
++    // reliable direction, so they must neither update the direction estimate nor
++    // trigger spurious splits.
++    const double k_min_direction_segment_len = scaled<double>(0.001); // 1 micron
++    Polyline3 current;
++    current.points.push_back(pts.front());
++    double prev_dx  = 0.;
++    double prev_dy  = 0.;
++    bool   has_prev = false;
++    for (size_t i = 1; i < pts.size(); ++i) {
++        const double dx  = double(pts[i].x() - pts[i - 1].x());
++        const double dy  = double(pts[i].y() - pts[i - 1].y());
++        const double len = std::sqrt(dx * dx + dy * dy);
++        if (len < k_min_direction_segment_len) {
++            // Degenerate / micro segment: keep accumulating, do not update direction.
++            current.points.push_back(pts[i]);
++            continue;
++        }
++        const double nx = dx / len;
++        const double ny = dy / len;
++        if (has_prev && (prev_dx * nx + prev_dy * ny) < k_direction_change_cos) {
++            current.points.push_back(pts[i]);
++            if (current.points.size() >= 2)
++                out.emplace_back(std::move(current));
++            current = Polyline3();
++            current.points.push_back(pts[i]);
++            has_prev = false;
++            continue;
++        }
++        current.points.push_back(pts[i]);
++        prev_dx  = nx;
++        prev_dy  = ny;
++        has_prev = true;
++    }
++    if (current.points.size() >= 2)
++        out.emplace_back(std::move(current));
++}
++
++struct TopSurfaceMixComponentShare
++{
++    unsigned int tool { 0 };
++    double       cum_end { 0.0 };
++};
++
++static unsigned int top_surface_mix_component_at_fraction(const std::vector<TopSurfaceMixComponentShare>& components, double fraction)
++{
++    if (components.empty())
++        return 0;
++    if (fraction < 0.)
++        fraction = 0.;
++    for (const TopSurfaceMixComponentShare& component : components)
++        if (fraction < component.cum_end)
++            return component.tool;
++    return components.back().tool;
++}
++
++// Wrap a value into [0, 1).
++static inline double top_surface_mix_frac(double v)
++{
++    double f = v - std::floor(v);
++    if (f >= 1.0)
++        f = 0.0;
++    return f;
++}
++
++// PROPORTIONAL mode: split one straight top-surface line at the cumulative-weight
++// fractions of its length so e.g. a 70/30 mix prints the first 70% of the line in
++// component A and the rest in B. The boundaries stagger line-to-line with a brick
++// phase of 0.25 * (line_index % 4): the cumulative interval mapping is cyclically
++// shifted, i.e. boundaries sit at frac(c_i + phase) and a position t maps to the
++// component owning frac(t - phase). Pieces shorter than min_piece_len merge into a
++// neighbour instead of emitting slivers; a line shorter than two minimum pieces is
++// kept whole on the single component owning its midpoint.
++static void split_top_surface_line_proportional(const Polyline3&                                 line,
++                                                const std::vector<TopSurfaceMixComponentShare>& components,
++                                                const size_t                                    line_index,
++                                                const double                                    min_piece_len,
++                                                ColorMixLines&                                  out_pieces,
++                                                std::vector<unsigned int>&                      out_tools)
++{
++    if (!line.is_valid() || line.points.size() < 2 || components.size() < 2)
++        return;
++
++    const double phase     = 0.25 * double(line_index % 4);
++    const double total_len = line.length();
++    auto tool_at = [&components, phase](double t) -> unsigned int {
++        return top_surface_mix_component_at_fraction(components, top_surface_mix_frac(t - phase));
++    };
++
++    if (total_len <= std::max(2.0 * min_piece_len, double(EPSILON))) {
++        // Degenerate: shorter than two minimum pieces → single tool, no split.
++        out_pieces.emplace_back(line);
++        out_tools.emplace_back(tool_at(0.5));
++        return;
++    }
++
++    // Boundary positions: every cumulative point (including the 0 cycle wrap) shifted
++    // by the brick phase. Cuts inside a sliver of either line end are dropped — the
++    // sliver merges into the neighbouring piece.
++    std::vector<double> cuts;
++    cuts.reserve(components.size());
++    auto push_cut = [&](double f) {
++        const double pos = top_surface_mix_frac(f) * total_len;
++        if (pos > min_piece_len && pos < total_len - min_piece_len)
++            cuts.emplace_back(pos);
++    };
++    push_cut(phase); // cumulative 0
++    for (size_t i = 0; i + 1 < components.size(); ++i)
++        push_cut(components[i].cum_end + phase);
++    std::sort(cuts.begin(), cuts.end());
++
++    // Sliver merge between consecutive cuts: drop any cut closer than min_piece_len
++    // to the previously accepted one.
++    std::vector<double> accepted;
++    accepted.reserve(cuts.size());
++    for (const double pos : cuts)
++        if (accepted.empty() || pos - accepted.back() >= min_piece_len)
++            accepted.emplace_back(pos);
++
++    if (accepted.empty()) {
++        out_pieces.emplace_back(line);
++        out_tools.emplace_back(tool_at(0.5));
++        return;
++    }
++
++    Polyline3 remainder = line;
++    double   consumed  = 0.;
++    for (const double pos : accepted) {
++        Polyline3 head;
++        Polyline3 tail;
++        if (!remainder.split_at_length(pos - consumed, &head, &tail) ||
++            !head.is_valid() || !tail.is_valid() || tail.points.size() < 2)
++            break; // numerical failure: emit whatever remains as one piece below
++        out_pieces.emplace_back(std::move(head));
++        out_tools.emplace_back(tool_at((consumed + pos) * 0.5 / total_len));
++        remainder = std::move(tail);
++        consumed  = pos;
++    }
++    if (remainder.is_valid() && remainder.points.size() >= 2) {
++        out_pieces.emplace_back(std::move(remainder));
++        out_tools.emplace_back(tool_at((consumed + total_len) * 0.5 / total_len));
++    }
++}
++
++// Ordinal Bayer indexing alternates adjacent lines even at fine pitches.
++static void split_top_surface_line_dither(const Polyline3&                                 line,
++                                          const std::vector<TopSurfaceMixComponentShare>& components,
++                                          const double                                    dash_len,
++                                          const size_t                                    line_index,
++                                          const double                                    min_piece_len,
++                                          ColorMixLines&                                  out_pieces,
++                                          std::vector<unsigned int>&                      out_tools)
++{
++    if (!line.is_valid() || line.points.size() < 2 || components.size() < 2 ||
++        dash_len <= EPSILON)
++        return;
++
++    ColorMixLines dashes;
++    split_color_mix_dashes(line, dash_len, dashes);
++
++    // Sliver merge: a trailing dash shorter than min_piece_len joins the previous one
++    // (fixed-length chopping only ever leaves the last dash short). Consecutive dashes
++    // share their split point, so skip the duplicated first point when concatenating.
++    // first_dash_idx tracks each merged dash's first constituent's ordinal index.
++    ColorMixLines           merged;
++    std::vector<size_t> first_dash_idx;
++    merged.reserve(dashes.size());
++    first_dash_idx.reserve(dashes.size());
++    size_t src_idx = 0;
++    for (Polyline3& dash : dashes) {
++        if (!dash.is_valid() || dash.points.size() < 2) {
++            ++src_idx;
++            continue;
++        }
++        if (!merged.empty() && dash.length() < min_piece_len) {
++            Polyline3& prev = merged.back();
++            prev.points.insert(prev.points.end(), dash.points.begin() + 1, dash.points.end());
++        } else {
++            merged.emplace_back(std::move(dash));
++            first_dash_idx.emplace_back(src_idx);
++        }
++        ++src_idx;
++    }
++
++    static const int k_bayer4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
++    for (size_t i = 0; i < merged.size(); ++i) {
++        const double threshold = (double(k_bayer4[line_index & 3][first_dash_idx[i] & 3]) + 0.5) / 16.0; // [0, 1)
++        out_pieces.emplace_back(std::move(merged[i]));
++        out_tools.emplace_back(top_surface_mix_component_at_fraction(components, threshold));
++    }
++}
++
++// Scaled minimum piece length for the proportional / dither sliver guards: twice the
++// path's line width, with a 0.4mm fallback when the path carries no width.
++static inline double top_surface_mix_min_piece_len_scaled(const ExtrusionPath& path)
++{
++    const double width_mm = double(path.width) > EPSILON ? double(path.width) : 0.4;
++    return 2.0 * scaled<double>(width_mm);
++}
++
++using ColorMixBuckets = std::map<unsigned int, std::unique_ptr<ExtrusionEntityCollection>>;
++
++// Resolve each piece directly into a physical island. Return no buckets for
++// unsupported geometry so the entire original collection takes the normal route.
++static ColorMixBuckets split_color_mix(const ExtrusionEntityCollection &source, const ColorMix &mix,
++                                       bool ironing, size_t layer_index)
++{
++    ColorMixBuckets buckets;
++    std::vector<TopSurfaceMixComponentShare> shares;
++    double cumulative = 0.;
++    for (size_t i = 0; i < mix.tools.size(); ++i) {
++        cumulative += mix.ratios[i];
++        shares.push_back({mix.tools[i], cumulative});
++    }
++    shares.back().cum_end = 1.;
++    // Use the cached stripe cycle and offset the glaze by one line.
++    const int mode = ironing ? 0 : mix.mode;
++    size_t phase = layer_index + size_t(ironing);
++    size_t line_index = 0;
++    auto split_path = [&](const ExtrusionPath &path) {
++        ColorMixLines lines;
++        split_polyline_at_direction_changes_for_top_surface(path.polyline, lines);
++        ColorMixLines pieces;
++        std::vector<unsigned int> tools;
++        const double minimum = top_surface_mix_min_piece_len_scaled(path);
++        for (auto &line : lines) {
++            if (mode == 1)
++                split_top_surface_line_proportional(line, shares, line_index, minimum, pieces, tools);
++            else if (mode == 2)
++                split_top_surface_line_dither(line, shares, scaled<double>(1.5), line_index, minimum, pieces, tools);
++            else {
++                pieces.emplace_back(std::move(line));
++                tools.emplace_back(mix.stripes[phase++ % mix.stripes.size()]);
++            }
++            ++line_index;
++        }
++        if (pieces.empty() || pieces.size() != tools.size())
++            return false;
++        for (size_t i = 0; i < pieces.size(); ++i) {
++            auto &bucket = buckets[tools[i] - 1];
++            if (!bucket) {
++                bucket = std::make_unique<ExtrusionEntityCollection>();
++                bucket->no_sort = source.no_sort;
++            }
++            bucket->append(ExtrusionPath(std::move(pieces[i]), path));
++        }
++        return true;
++    };
++    const auto flat = source.flatten(false);
++    for (const auto *entity : flat.entities) {
++        if (auto *path = dynamic_cast<const ExtrusionPath *>(entity)) {
++            if (!split_path(*path))
++                return {};
++        } else if (auto *multi = dynamic_cast<const ExtrusionMultiPath *>(entity)) {
++            for (const auto &path : multi->paths)
++                if (!split_path(path))
++                    return {};
++        } else if (auto *loop = dynamic_cast<const ExtrusionLoop *>(entity)) {
++            for (const auto &path : loop->paths)
++                if (!split_path(path))
++                    return {};
++        } else
++            return {};
++    }
++    return buckets;
++}
++
+ // In sequential mode, process_layer is called once per each object and its copy,
+ // therefore layers will contain a single entry and single_object_instance_idx will point to the copy of the object.
+ // In non-sequential mode, process_layer is called per each print_z height with all object and support layers accumulated.
+@@ -7049,7 +7363,8 @@ LayerResult GCode::process_layer(
+     // compute_farthest_point (below, gated on m_farthest_point_timelapse.enabled). Populated alongside the
+     // existing support-extruder assignment; unused (and thus output-neutral) when the subsystem is off.
+     std::map<std::pair<const SupportLayer *, ExtrusionRole>, unsigned int> support_filaments;
+-    std::vector<std::unique_ptr<ExtrusionEntityCollection>> split_perimeter_storage;
++    const auto top_mixes = color_mixes(print.config());
++    std::vector<std::unique_ptr<ExtrusionEntityCollection>> split_extrusion_storage;
+     bool is_anything_overridden = const_cast<LayerTools&>(layer_tools).wiping_extrusions().is_anything_overridden();
+     for (const LayerToPrint &layer_to_print : layers) {
+         if (layer_to_print.support_layer != nullptr) {
+@@ -7217,9 +7532,10 @@ LayerResult GCode::process_layer(
+ 
+                         auto process_extrusions = [&](const ExtrusionEntityCollection *current_extrusions,
+                                                        const ExtrusionEntityCollection *overrides_key,
+-                                                       bool                             use_overrides) {
++                                                       bool                             use_overrides, int physical_tool = -1) {
+                             // This extrusion is part of certain Region, which tells us which extruder should be used for it.
+-                            int correct_extruder_id = layer_tools.extruder(*current_extrusions, region);
++                            int correct_extruder_id = physical_tool >= 0 ? physical_tool :
++                                int(layer_tools.extruder(*current_extrusions, region));
+ 
+                             const WipingExtrusions::ExtruderPerCopy *entity_overrides = nullptr;
+                             if (! layer_tools.has_extruder(correct_extruder_id)) {
+@@ -7273,6 +7589,26 @@ LayerResult GCode::process_layer(
+                             }
+                         };
+ 
++                        if (!top_mixes.empty() && !is_anything_overridden && layer_tools.extruder_override == 0 &&
++                            entity_type == ObjectByExtruder::Island::Region::INFILL) {
++                            const auto mix = top_mixes.find(region.config().top_surface_filament_id.value);
++                            const auto role = extrusions->role();
++                            // Only route to tools in the final wipe-tower plan. If any
++                            // visit was dropped, retain the whole-layer resolution.
++                            if (mix != top_mixes.end() && mix->second.splits(role) &&
++                                std::all_of(mix->second.tools.begin(), mix->second.tools.end(),
++                                            [&](unsigned int tool) { return layer_tools.has_extruder(tool - 1); })) {
++                                auto buckets = split_color_mix(*extrusions, mix->second, role == erIroning, std::max(0, m_layer_index));
++                                if (!buckets.empty()) {
++                                    for (auto &[tool, bucket] : buckets) {
++                                        split_extrusion_storage.emplace_back(std::move(bucket));
++                                        process_extrusions(split_extrusion_storage.back().get(), nullptr, false, int(tool));
++                                    }
++                                    continue;
++                                }
++                            }
++                        }
++
+                         const auto is_inner = [](const ExtrusionEntity *entity) { return is_inner_wall(*entity); };
+                         const size_t inner_count = entity_type == ObjectByExtruder::Island::Region::PERIMETERS ?
+                             std::count_if(extrusions->entities.begin(), extrusions->entities.end(), is_inner) : 0;
+@@ -7286,10 +7622,10 @@ LayerResult GCode::process_layer(
+                             for (const ExtrusionEntity *entity : extrusions->entities)
+                                 (is_inner(entity) ? inner_perimeters : outer_perimeters)->append(*entity);
+ 
+-                            split_perimeter_storage.emplace_back(std::move(outer_perimeters));
+-                            process_extrusions(split_perimeter_storage.back().get(), nullptr, false);
+-                            split_perimeter_storage.emplace_back(std::move(inner_perimeters));
+-                            process_extrusions(split_perimeter_storage.back().get(), nullptr, false);
++                            split_extrusion_storage.emplace_back(std::move(outer_perimeters));
++                            process_extrusions(split_extrusion_storage.back().get(), nullptr, false);
++                            split_extrusion_storage.emplace_back(std::move(inner_perimeters));
++                            process_extrusions(split_extrusion_storage.back().get(), nullptr, false);
+                         } else {
+                             process_extrusions(extrusions, extrusions, true);
+                         }
+diff --git a/src/libslic3r/GCode/ToolOrdering.cpp b/src/libslic3r/GCode/ToolOrdering.cpp
+index 5e12226f962605b0fb10bec742afa11d080c471e..da987064d9cbbd7abfd88229c787d8f11fc0dabc 100644
+--- a/src/libslic3r/GCode/ToolOrdering.cpp
++++ b/src/libslic3r/GCode/ToolOrdering.cpp
+@@ -13,6 +13,7 @@
+ #include "FilamentGroupUtils.hpp"
+ #include "MultiNozzleUtils.hpp"
+ #include "FilamentMixer.hpp"
++#include "ColorMix.hpp"
+ #include "LocalesUtils.hpp"
+ #include "libslic3r/PrintConfig.hpp"
+ #include "Utils.hpp"
+@@ -795,6 +796,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
+ 	it_per_layer_extruder_override = per_layer_extruder_switches.begin();
+     unsigned int extruder_override = 0;
+ 
++    const auto top_mixes = color_mixes(object.print()->config());
+     // Pre-compute 1-based IDs of mixed filament slots for per-object tracking.
+     // mixed_slots_1based covers ALL mixed slots (needed by calc_slot_lh for
+     // accurate layer height when a slot skips layers). gradient_slots_1based
+@@ -885,8 +887,15 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
+             for (const ExtrusionEntity *ee : layerm->fills.entities) {
+                 // fill represents infill extrusions of a single island.
+                 const auto *fill = dynamic_cast<const ExtrusionEntityCollection*>(ee);
+-                if (! fill->entities.empty())
+-                    fill_filaments.emplace_back(region_filament(*fill, region.config()));
++                if (! fill->entities.empty()) {
++                    const unsigned int slot = region_filament(*fill, region.config());
++                    fill_filaments.emplace_back(slot);
++                    // Retain the virtual slot for whole-layer resolution. Add the
++                    // physical visits before ordering and wipe-tower planning.
++                    auto mix = top_mixes.find(slot);
++                    if (mix != top_mixes.end() && mix->second.splits(fill->role()))
++                        append(fill_filaments, mix->second.tools);
++                }
+ 
+                 if (m_print_config_ptr) {
+                     if (! layer_tools.wiping_extrusions().is_overriddable_and_mark(*fill, *m_print_config_ptr, object, region))
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index 1a035283b34dc43d3f205f351834d9c1ee6d55f5..e628da596d8ec13c8c5e4b16567d94a69199ec39 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -3556,6 +3556,11 @@ void PrintConfigDef::init_fff_params()
+     // physical extruder, but resolved at slicing time into the physical filaments listed
+     // in filament_mixed_components, blended either by splitting each layer into
+     // sub-layers or by alternating whole layers (see enable_mixed_color_sublayer).
++    def = this->add("mixed_filament_definitions", coString);
++    def->label = L("Android mixed filament definitions");
++    def->mode = comDevelop;
++    def->set_default_value(new ConfigOptionString(""));
++
+     def          = this->add("filament_is_mixed", coBools);
+     def->label   = L("Is mixed filament");
+     def->tooltip = L("Whether this filament slot is a mixed filament composed of multiple physical filaments");
+diff --git a/src/libslic3r/PrintConfig.hpp b/src/libslic3r/PrintConfig.hpp
+index 71a80bf9018755e35b2191e78824f8e0605fc605..a90ee03799963df443bf7903dab25f59419d552f 100644
+--- a/src/libslic3r/PrintConfig.hpp
++++ b/src/libslic3r/PrintConfig.hpp
+@@ -1746,6 +1746,7 @@ PRINT_CONFIG_CLASS_DEFINE(
+     ((ConfigOptionStrings,             filament_colour))
+     ((ConfigOptionStrings,             filament_vendor))
+     ((ConfigOptionBools,               filament_is_support))
++    ((ConfigOptionString,              mixed_filament_definitions))
+     // Mixed-color filament: a virtual slot realized from 2-3 physical filaments.
+     ((ConfigOptionBools,               filament_is_mixed))
+     ((ConfigOptionStrings,             filament_mixed_components))
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index 5cff25fc2b8310e6fe8f5ef0352c3a7ec28ab49d..ffdf9f3b73f39790974988f590b6c7c4d6f9e298 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -8,6 +8,7 @@
+ #include "Polygon.hpp"
+ #include "Polyline.hpp"
+ #include "Print.hpp"
++#include "ColorMix.hpp"
+ #include "BeltTransform.hpp"
+ 
+ #include "BoundingBox.hpp"
+@@ -520,6 +521,28 @@ std::vector<std::set<int>> PrintObject::detect_extruder_geometric_unprintables()
+ // 3) Generates perimeters, gap fills and fill regions (fill regions of type stInternal).
+ void PrintObject::make_perimeters()
+ {
++    // Apply before flow calculation and ironing generation, including painted
++    // regions. Mainline keeps their virtual top_surface_filament_id intact.
++    const auto mixes = color_mixes(m_print->config());
++    if (!mixes.empty() && m_shared_regions)
++        for (auto &region : m_shared_regions->all_regions) {
++            auto it = mixes.find(region->config().top_surface_filament_id.value);
++            if (it == mixes.end())
++                continue;
++            const ColorMix &mix = it->second;
++            const bool glaze = mix.glaze && region->config().ironing_type == IroningType::NoIroning;
++            if (!mix.fine && !glaze)
++                continue;
++            PrintRegionConfig config = region->config();
++            if (mix.fine) {
++                const double nozzle = nozzle_diameter_for_filament(m_print->config(), mix.tools.front(), m_print->is_BBL_printer());
++                config.top_surface_line_width = ConfigOptionFloatOrPercent(0.5 * nozzle, false);
++            }
++            if (glaze)
++                config.ironing_type.value = IroningType::TopSurfaces;
++            region->set_config(std::move(config));
++        }
++
+     // prerequisites
+     this->slice();
+ 
+diff --git a/tests/fff_print/test_mixed_filament.cpp b/tests/fff_print/test_mixed_filament.cpp
+index 3322020360b412884c98b207eb9703b2f0dbda41..a49f6468d118faa33c88c31625e385619111f628 100644
+--- a/tests/fff_print/test_mixed_filament.cpp
++++ b/tests/fff_print/test_mixed_filament.cpp
+@@ -1,6 +1,7 @@
+ #include <algorithm>
+ #include <catch2/catch_all.hpp>
+ #include "libslic3r/PrintConfig.hpp"
++#include "libslic3r/ColorMix.hpp"
+ #include <string>
+ #include <cstddef>
+ #include "libslic3r/Model.hpp"
+@@ -118,6 +119,33 @@ TEST_CASE("Mixed filament alternates whole layers when the option is off", "[Mix
+     CHECK(resolutions > 0);
+ }
+ 
++TEST_CASE("Android ColorMix plans physical top visits only for enabled modes", "[MixedFilament]")
++{
++    const int mode = GENERATE(0, 1, 2, 3);
++    DynamicPrintConfig config = mixed_config(false);
++    config.set_deserialize_strict({{"mixed_filament_definitions",
++        "1,2,1,1,40,0,g12,w60/40,m0,z0,xa0,xb0,d0,o0,t" + std::to_string(mode) + ",f1,i1,u7"}});
++    Print print;
++    Model model;
++    init_print({cube(10)}, print, model, config);
++    const auto mixes = color_mixes(print.config());
++    REQUIRE(mixes.count(3) == 1);
++    const auto &mix = mixes.at(3);
++    CHECK(mix.mode == mode);
++    CHECK(mix.fine);
++    CHECK(mix.glaze);
++    CHECK(mix.stripes == std::vector<unsigned int>{1, 2, 1, 2, 1});
++    CHECK_FALSE(mix.splits(erSolidInfill));
++    CHECK(mix.splits(erIroning) == (mode != 3));
++    print.process();
++    const auto &layers = const_cast<ToolOrdering &>(print.tool_ordering()).layer_tools();
++    REQUIRE(!layers.empty());
++    const auto &top = layers.back();
++    CHECK_FALSE(top.has_extruder(2));
++    CHECK((top.has_extruder(0) && top.has_extruder(1)) == (mode != 3));
++    REQUIRE_FALSE(Slic3r::Test::gcode(print).empty());
++}
++
+ TEST_CASE("Sub-layer splitting emits the scaled sub-heights into G-code", "[MixedFilament]")
+ {
+     // layer_height 0.2 split 60/40 gives sub-layers of 0.12 and 0.08. The emitter reports the
