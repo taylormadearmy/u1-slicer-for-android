@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -16,6 +17,11 @@ import androidx.compose.ui.unit.sp
 import com.u1.slicer.data.SliceJob
 import java.text.SimpleDateFormat
 import java.util.*
+
+internal fun filterJobs(jobs: List<SliceJob>, query: String): List<SliceJob> {
+    val term = query.trim()
+    return if (term.isEmpty()) jobs else jobs.filter { it.modelName.contains(term, ignoreCase = true) }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,13 +38,30 @@ fun JobsScreen(
     onNavigateJobs: () -> Unit = {},
     onNavigateSettings: () -> Unit = {}
 ) {
-    var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var showDeleteAllConfirm by rememberSaveable { mutableStateOf(false) }
+    var deleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val visibleJobs = remember(jobs, query) { filterJobs(jobs, query) }
+
+    jobs.firstOrNull { it.id == deleteId }?.let { job ->
+        AlertDialog(
+            onDismissRequest = { deleteId = null },
+            title = { Text("Delete saved job?") },
+            text = { Text("Remove ${job.modelName} and its saved files from this device? This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = { deleteId = null; onDelete(job) }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } }
+        )
+    }
 
     if (showDeleteAllConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteAllConfirm = false },
             title = { Text("Clear History") },
-            text = { Text("Delete all job history? This cannot be undone.") },
+            text = { Text("Delete all ${jobs.size} jobs and their saved files, including jobs outside this search? This cannot be undone.") },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteAll()
@@ -98,6 +121,7 @@ fun JobsScreen(
                         "No slice jobs yet",
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                     )
+                    TextButton(onClick = onNavigatePrepare) { Text("Go to Prepare") }
                 }
             }
         } else {
@@ -105,10 +129,26 @@ fun JobsScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(jobs, key = { it.id }) { job ->
+                item(key = "search") {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Search by model name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = { Icon(Icons.Default.Search, null) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Clear, "Clear search")
+                            }
+                        }
+                    )
+                }
+                if (visibleJobs.isEmpty()) item { Text("No matching jobs") }
+                items(visibleJobs, key = { it.id }) { job ->
                     JobCard(
                         job = job,
-                        onDelete = { onDelete(job) },
+                        onDelete = { deleteId = job.id },
                         onShare = { onShare(job) },
                         onViewGcode = { onViewGcode(job) },
                         onReopenModel = { onReopenModel(job) }
@@ -144,6 +184,13 @@ private fun JobCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(job.modelName, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(
+                        listOfNotNull(
+                            job.sliceTarget ?: "Printer unknown",
+                            job.estimatedFilamentGrams.takeIf { it > 0f }?.let { "%.1f g".format(it) }
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
                         dateFormat.format(Date(job.timestamp)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
@@ -174,24 +221,17 @@ private fun JobCard(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // View G-code in 3D viewer (F60)
-                IconButton(onClick = onViewGcode) {
-                    Icon(
-                        Icons.Default.Layers,
-                        contentDescription = "View G-code",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                OutlinedButton(onClick = onViewGcode, modifier = Modifier.weight(1f)) {
+                    Text("View G-code")
                 }
-                // Re-open source model in Prepare screen (F61) — only shown when source was saved
+                Spacer(Modifier.width(8.dp))
                 if (job.sourcePath != null) {
-                    IconButton(onClick = onReopenModel) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = "Re-open model",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    OutlinedButton(onClick = onReopenModel, modifier = Modifier.weight(1f)) {
+                        Text("Edit source")
                     }
                 }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onShare) {
                     Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))

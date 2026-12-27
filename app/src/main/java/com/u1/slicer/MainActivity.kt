@@ -553,8 +553,79 @@ class MainActivity : ComponentActivity() {
                 val appSlicerState by viewModel.state.collectAsState()
                 val previewActivePrinter by printerViewModel.activePrinter.collectAsState()
                 val latestSliceArtifact by viewModel.latestSliceArtifact.collectAsState()
-                LaunchedEffect(previewActivePrinter) {
+                val previewStale by viewModel.sliceStale.collectAsState()
+                var pendingReview by remember { mutableStateOf<PreviewSendReview?>(null) }
+
+                fun stillCurrent(review: PreviewSendReview): Boolean = review.matches(
+                    viewModel.state.value, viewModel.latestSliceArtifact.value,
+                    printerViewModel.activePrinter.value, viewModel.sliceStale.value,
+                    if (review.embedded != null) viewModel.getEmbeddedBambuGcodeProject() else null
+                )
+
+                fun cancelReview() {
+                    pendingReview = null
+                    pendingMappingSend = null
+                    pendingBambuSend = null
                     pendingPlainGcodePrint = null
+                    printerViewModel.reportSendError("Preview or printer changed. Review the current result before sending.")
+                }
+
+                fun confirmReview(review: PreviewSendReview): Boolean {
+                    if (pendingReview !== review) return false
+                    if (!stillCurrent(review)) {
+                        cancelReview()
+                        return false
+                    }
+                    pendingReview = null
+                    return true
+                }
+
+                fun requestSend(gcodePath: String, startPrint: Boolean) {
+                    if (pendingMappingSend != null || pendingBambuSend != null || pendingPlainGcodePrint != null) return
+                    val embedded = if (gcodePath.isBlank()) viewModel.getEmbeddedBambuGcodeProject() else null
+                    val review = PreviewSendReview(appSlicerState, latestSliceArtifact, previewActivePrinter, embedded)
+                    if (!stillCurrent(review) || !review.references(gcodePath)) {
+                        cancelReview()
+                        return
+                    }
+                    val artifact = latestSliceArtifact.takeIf { embedded == null }
+                    if (!canSendSliceArtifactToPrinter(artifact, previewActivePrinter)) {
+                        printerViewModel.reportSendError("This slice uses a different printer or nozzle diameter. Slice again for the selected printer.")
+                        return
+                    }
+                    pendingReview = review
+                    when {
+                        previewActivePrinter?.kind == PrinterKind.BAMBU_LAN -> {
+                            val project = resolvePreviewBambuProject(artifact, embedded, preferEmbeddedProject = embedded != null)
+                            if (project == null) {
+                                cancelReview()
+                                return
+                            }
+                            pendingBambuSend = PendingBambuSend(
+                                project, if (startPrint) PendingBambuSend.Action.PrintAndUpload else PendingBambuSend.Action.UploadOnly
+                            )
+                        }
+                        usesPlainGcodeSend(previewActivePrinter) -> {
+                            if (artifact !is SliceArtifact.MoonrakerGcodeArtifact) {
+                                cancelReview()
+                            } else if (startPrint) {
+                                pendingPlainGcodePrint = artifact
+                            } else if (confirmReview(review)) {
+                                printerViewModel.beginSendPreparing()
+                                printerViewModel.sendGcodeArtifact(artifact, startPrint = false)
+                                navigateTab(Routes.PRINTER)
+                            }
+                        }
+                        else -> pendingMappingSend = PendingMappingSend(
+                            gcodePath, if (startPrint) PendingMappingSend.Action.PrintAndUpload else PendingMappingSend.Action.UploadOnly
+                        )
+                    }
+                }
+
+                LaunchedEffect(previewActivePrinter, appSlicerState, latestSliceArtifact, previewStale) {
+                    if ((pendingPlainGcodePrint != null || pendingMappingSend != null || pendingBambuSend != null)
+                        && pendingReview?.let { !stillCurrent(it) } == true
+                    ) cancelReview()
                 }
                 val appMachineProfile by viewModel.activeMachineProfile.collectAsState()
                 val appSlotCount = appMachineProfile.extruderCount.coerceIn(1, 4)
@@ -672,72 +743,8 @@ class MainActivity : ComponentActivity() {
                             onNavigatePreview = { },
                             onNavigateSettings = { navigateTab(Routes.SETTINGS) },
                             onNavigatePrinter = { navigateTab(Routes.PRINTER) },
-                            onSendToPrinter = { gcodePath ->
-                                val embeddedProject = viewModel.getEmbeddedBambuGcodeProject()
-                                val bambuProject = resolvePreviewBambuProject(
-                                    latestSliceArtifact = latestSliceArtifact,
-                                    fallbackProject = embeddedProject,
-                                    preferEmbeddedProject = gcodePath.isBlank(),
-                                )
-                                val selectedSliceArtifact = latestSliceArtifact.takeIf {
-                                    previewActivePrinter?.kind != PrinterKind.BAMBU_LAN ||
-                                    bambuProject?.source == PreviewBambuProject.Source.GeneratedSliceArtifact
-                                }
-                                if (!canSendSliceArtifactToPrinter(selectedSliceArtifact, previewActivePrinter)) {
-                                    printerViewModel.reportSendError("This slice uses a different printer or nozzle diameter. Slice again for the selected printer.")
-                                } else if (previewActivePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN &&
-                                    bambuProject != null
-                                ) {
-                                    pendingBambuSend = PendingBambuSend(
-                                        project = bambuProject,
-                                        action = PendingBambuSend.Action.PrintAndUpload,
-                                    )
-                                } else if (usesPlainGcodeSend(previewActivePrinter)) {
-                                    pendingPlainGcodePrint = selectedSliceArtifact as? SliceArtifact.MoonrakerGcodeArtifact
-                                    if (pendingPlainGcodePrint == null) printerViewModel.reportSendError("Slice again for this printer before sending")
-                                } else {
-                                    pendingMappingSend = PendingMappingSend(
-                                        gcodePath = gcodePath,
-                                        action = PendingMappingSend.Action.PrintAndUpload,
-                                    )
-                                }
-                            },
-                            onUploadOnly = { gcodePath ->
-                                val embeddedProject = viewModel.getEmbeddedBambuGcodeProject()
-                                val bambuProject = resolvePreviewBambuProject(
-                                    latestSliceArtifact = latestSliceArtifact,
-                                    fallbackProject = embeddedProject,
-                                    preferEmbeddedProject = gcodePath.isBlank(),
-                                )
-                                val selectedSliceArtifact = latestSliceArtifact.takeIf {
-                                    previewActivePrinter?.kind != PrinterKind.BAMBU_LAN ||
-                                    bambuProject?.source == PreviewBambuProject.Source.GeneratedSliceArtifact
-                                }
-                                if (!canSendSliceArtifactToPrinter(selectedSliceArtifact, previewActivePrinter)) {
-                                    printerViewModel.reportSendError("This slice uses a different printer or nozzle diameter. Slice again for the selected printer.")
-                                } else if (previewActivePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN &&
-                                    bambuProject != null
-                                ) {
-                                    pendingBambuSend = PendingBambuSend(
-                                        project = bambuProject,
-                                        action = PendingBambuSend.Action.UploadOnly,
-                                    )
-                                } else if (usesPlainGcodeSend(previewActivePrinter)) {
-                                    val artifact = selectedSliceArtifact as? SliceArtifact.MoonrakerGcodeArtifact
-                                    if (artifact == null) {
-                                        printerViewModel.reportSendError("Slice again for this printer before sending")
-                                    } else {
-                                        printerViewModel.beginSendPreparing()
-                                        printerViewModel.sendGcodeArtifact(artifact, startPrint = false)
-                                        navigateTab(Routes.PRINTER)
-                                    }
-                                } else {
-                                    pendingMappingSend = PendingMappingSend(
-                                        gcodePath = gcodePath,
-                                        action = PendingMappingSend.Action.UploadOnly,
-                                    )
-                                }
-                            },
+                            onSendToPrinter = { requestSend(it, startPrint = true) },
+                            onUploadOnly = { requestSend(it, startPrint = false) },
                             onNavigateJobs = { navigateTab(Routes.JOBS) },
                             onNavigateGcodeViewer3D = { navController.navigate(Routes.GCODE_VIEWER_3D) },
                             onShareGcode = { viewModel.shareGcode() },
@@ -785,10 +792,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onReopenModel = { job ->
-                                viewModel.reopenJobToEdit(job, onMissing = {
+                                val started = viewModel.reopenJobToEdit(job, onMissing = {
                                     android.widget.Toast.makeText(ctx, "Source model not found — it may have been cleared on upgrade.", android.widget.Toast.LENGTH_LONG).show()
                                 })
-                                navigateTab(Routes.PREPARE)
+                                if (started) navigateTab(Routes.PREPARE)
                             },
                             onNavigatePrepare = { navigateTab(Routes.PREPARE) },
                             onNavigatePreview = { navigateTab(Routes.PREVIEW) },
@@ -818,12 +825,14 @@ class MainActivity : ComponentActivity() {
                 // Send and the actual upload. Always shown when the user
                 // taps Send (PrintAndUpload) or Upload Only.
                 pendingPlainGcodePrint?.let { artifact ->
+                    val review = pendingReview ?: return@let
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { pendingPlainGcodePrint = null },
                         title = { Text("Start print?") },
                         text = { Text("Upload ${artifact.sourceModelName} and start printing on ${previewActivePrinter?.nickname.orEmpty()}? This will heat the printer and move its head.") },
                         confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = {
+                            androidx.compose.material3.TextButton(onClick = confirm@{
+                                if (!confirmReview(review)) return@confirm
                                 pendingPlainGcodePrint = null
                                 printerViewModel.beginSendPreparing()
                                 printerViewModel.sendGcodeArtifact(artifact, startPrint = true)
@@ -834,6 +843,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 pendingBambuSend?.let { pending ->
+                    val review = pendingReview ?: return@let
                     val canonicalState by produceState<CanonicalLookup>(
                         initialValue = CanonicalLookup.Loading,
                         key1 = pending.project.projectFile.absolutePath,
@@ -923,7 +933,8 @@ class MainActivity : ComponentActivity() {
                                             modelName = pending.project.displayName,
                                             slicedMaterials = viewModel.sliceTimeMaterials(canonical, null),
                                             requiredNozzleSides = requiredNozzleSides,
-                                            onConfirm = {
+                                            onConfirm = confirm@{
+                                                if (!confirmReview(review)) return@confirm
                                                 pendingBambuSend = null
                                                 navigateTab(Routes.PRINTER)
                                                 printerViewModel.beginSendPreparing()
@@ -951,7 +962,8 @@ class MainActivity : ComponentActivity() {
                                             slotNozzleRoutes = bambuSlotNozzleRoutes,
                                             activeNickname = activeNickname,
                                             showNicknameInTitle = printerCount > 1,
-                                            onConfirm = { mapping ->
+                                            onConfirm = confirm@{ mapping ->
+                                                if (!confirmReview(review)) return@confirm
                                                 pendingBambuSend = null
                                                 navigateTab(Routes.PRINTER)
                                                 printerViewModel.beginSendPreparing()
@@ -1005,6 +1017,7 @@ class MainActivity : ComponentActivity() {
                         is CanonicalLookup.Absent -> {
                             when (pending.action) {
                                 PendingBambuSend.Action.UploadOnly -> {
+                                    if (!confirmReview(review)) return@let
                                     pendingBambuSend = null
                                     navigateTab(Routes.PRINTER)
                                     printerViewModel.beginSendPreparing()
@@ -1026,6 +1039,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 pendingMappingSend?.let { pending ->
+                    val review = pendingReview ?: return@let
                     // Phase 2 (2026-04-28, revised after adversarial review)
                     // — three-state canonical lookup. The lookup runs on
                     // Dispatchers.IO via produceState, so the initial
@@ -1174,7 +1188,8 @@ class MainActivity : ComponentActivity() {
                                             noteText = requiredNozzle?.let {
                                                 "This file requires $it mm nozzles. Use matching toolheads in the printer's Filament Setup. Uploading does not start a print."
                                             },
-                                            onConfirm = {
+                                            onConfirm = confirm@{
+                                                if (!confirmReview(review)) return@confirm
                                                 val sourceFile = java.io.File(pending.gcodePath)
                                                 val heldFile = java.io.File(
                                                     sourceFile.parentFile,
@@ -1218,6 +1233,10 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                     val modelName = viewModel.modelFileName.value
                                                     withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                        if (!stillCurrent(review)) {
+                                                            printerViewModel.reportSendError("Preview or printer changed while preparing G-code. Review again.")
+                                                            return@withContext
+                                                        }
                                                         printerViewModel.sendUploadOnly(physical, modelName)
                                                     }
                                                 }
@@ -1270,7 +1289,8 @@ class MainActivity : ComponentActivity() {
                                     physicalSlotSpace = mixSlotSpace,
                                     activeNickname = activeNickname,
                                     showNicknameInTitle = printerCount > 1,
-                                    onConfirm = { plateMapping ->
+                                    onConfirm = confirm@{ plateMapping ->
+                                        if (!confirmReview(review)) return@confirm
                                         val sourceFile = java.io.File(pending.gcodePath)
                                         val remappedFile = java.io.File(
                                             sourceFile.parentFile,
@@ -1336,6 +1356,10 @@ class MainActivity : ComponentActivity() {
                                             }
                                             val modelName = viewModel.modelFileName.value
                                             withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                if (!stillCurrent(review)) {
+                                                    printerViewModel.reportSendError("Preview or printer changed while preparing G-code. Review again.")
+                                                    return@withContext
+                                                }
                                                 printerViewModel.sendAndPrint(physical, modelName)
                                             }
                                         }
@@ -1359,6 +1383,7 @@ class MainActivity : ComponentActivity() {
                                 sourceFile.parentFile,
                                 "${sourceFile.nameWithoutExtension}.remapped.${sourceFile.extension}"
                             )
+                            if (!confirmReview(review)) return@let
                             pendingMappingSend = null
                             navigateTab(Routes.PRINTER)
                             printerViewModel.beginSendPreparing()
@@ -1388,6 +1413,10 @@ class MainActivity : ComponentActivity() {
                                 val physical = com.u1.slicer.gcode.PhysicalGcodePath.of(exportedFile)
                                 val modelName = viewModel.modelFileName.value
                                 withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    if (!stillCurrent(review)) {
+                                        printerViewModel.reportSendError("Preview or printer changed while preparing G-code. Review again.")
+                                        return@withContext
+                                    }
                                     when (pending.action) {
                                         PendingMappingSend.Action.PrintAndUpload ->
                                             printerViewModel.sendAndPrint(physical, modelName)
@@ -2818,7 +2847,9 @@ fun PreviewScreen(
     val config by viewModel.config.collectAsState()
     val extruderPresets by viewModel.extruderPresets.collectAsState()
     val sliceStale by viewModel.sliceStale.collectAsState()
+    val profileError by viewModel.activeMachineProfileError.collectAsState()
     val activePrinter by printerViewModel.activePrinter.collectAsState()
+    val canSliceLocally = profileError == null && com.u1.slicer.slice.isLocalSliceAvailable(activePrinter)
     val printerCapabilities by printerViewModel.capabilities.collectAsState()
     val printerFilamentSlots by printerViewModel.printerFilamentSlots.collectAsState()
     val effectiveSliceTarget by viewModel.effectiveSliceTarget.collectAsState()
@@ -3036,7 +3067,8 @@ fun PreviewScreen(
                     } else {
                         PreviewEmptyState(
                             modelLoaded = canSlice,
-                            onSliceNow = if (canSlice) {{ viewModel.startSlicing() }} else null
+                            onSliceNow = if (canSlice && canSliceLocally) {{ viewModel.startSlicing() }} else null,
+                            onChooseProfile = if (canSlice && !canSliceLocally) onNavigateSettings else null
                         )
                     }
                 }
@@ -3065,7 +3097,7 @@ fun PreviewScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     onShare = onShareGcode,
                     onSave = onSaveGcode,
-                    canMapAndPrint = if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
+                    canMapAndPrint = !sliceStale && if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
                         canBambuMapAndPrint(
                             hasProjectFile = previewBambuProject != null,
                             supportsUpload = printerCapabilities.supportsUpload,
@@ -3074,7 +3106,7 @@ fun PreviewScreen(
                         ) && canSendSliceArtifactToPrinter(latestSliceArtifact, activePrinter)
                     } else printerCapabilities.supportsUpload && printerCapabilities.supportsStartJob &&
                         canSendSliceArtifactToPrinter(latestSliceArtifact, activePrinter),
-                    canUploadOnly = if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
+                    canUploadOnly = !sliceStale && if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
                         previewBambuProject != null && printerCapabilities.supportsUpload &&
                             canSendSliceArtifactToPrinter(latestSliceArtifact, activePrinter)
                     } else printerCapabilities.supportsUpload &&
@@ -3107,10 +3139,11 @@ fun PreviewScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                        onSliceAgain = {
+                        actionLabel = if (canSliceLocally) "Slice again" else "Select a machine profile",
+                        onSliceAgain = if (!canSliceLocally) onNavigateSettings else { {
                             viewModel.startSlicing()
                             onNavigatePreview()
-                        }
+                        } }
                     )
                 }
             }
@@ -3157,7 +3190,8 @@ private fun BambuBetaSupportNotice() {
 @Composable
 fun PreviewEmptyState(
     modelLoaded: Boolean = false,
-    onSliceNow: (() -> Unit)? = null
+    onSliceNow: (() -> Unit)? = null,
+    onChooseProfile: (() -> Unit)? = null
 ) {
     Box(
         modifier = Modifier
@@ -3202,7 +3236,9 @@ fun PreviewEmptyState(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
             )
-            if (modelLoaded && onSliceNow != null) {
+            if (modelLoaded && onChooseProfile != null) {
+                Button(onClick = onChooseProfile) { Text("Select a machine profile") }
+            } else if (modelLoaded && onSliceNow != null) {
                 Spacer(Modifier.height(4.dp))
                 Button(onClick = onSliceNow) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null,
@@ -3677,7 +3713,7 @@ fun SliceCompleteActionBar(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF16361A)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         shape = RoundedCornerShape(16.dp)
     ) {
         Column(
@@ -3725,8 +3761,7 @@ fun SliceCompleteActionBar(
                         primaryActionLabel,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
-                        maxLines = 1,
-                        softWrap = false,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
                 OutlinedButton(
@@ -3742,8 +3777,7 @@ fun SliceCompleteActionBar(
                         secondaryActionLabel,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
-                        maxLines = 1,
-                        softWrap = false,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
             }
@@ -3751,7 +3785,7 @@ fun SliceCompleteActionBar(
                 Text(
                     betaNotice,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -6996,7 +7030,7 @@ fun SilentRestoreIndicator(modifier: Modifier = Modifier) {
 // Stale Slice Banner — shown when settings changed since last slice
 // =============================================================================
 @Composable
-fun StaleSliceBanner(onSliceAgain: () -> Unit, modifier: Modifier = Modifier) {
+fun StaleSliceBanner(onSliceAgain: () -> Unit, modifier: Modifier = Modifier, actionLabel: String = "Slice again") {
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -7007,13 +7041,13 @@ fun StaleSliceBanner(onSliceAgain: () -> Unit, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            "Settings changed \u2014 slice again",
+            "Previous slice. The plate or settings changed.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.weight(1f)
         )
         TextButton(onClick = onSliceAgain) {
-            Text("Slice", color = MaterialTheme.colorScheme.primary)
+            Text(actionLabel, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

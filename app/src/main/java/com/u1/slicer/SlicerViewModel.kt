@@ -7921,7 +7921,6 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     // F60: parse saved G-code and set it as the active preview so the viewer can display it.
     // Returns true if the file existed and parsing was started, false if the file is missing.
     fun loadJobGcodeForViewer(job: SliceJob, onResult: (success: Boolean) -> Unit) {
-        _latestSliceArtifact.value = null
         if (!restoreInProgress) restoreSessionJob?.cancel()
         viewModelScope.launch(Dispatchers.IO) {
             val gcodeFile = File(job.gcodePath)
@@ -7937,6 +7936,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 _sliceMixToolSpace.value = storedGcodeIsPhysical(job)
                 _latestSliceArtifact.value = sliceArtifactForJob(job)
                 _state.value = SlicerState.SliceComplete(sliceResultFromJob(job))
+                _sliceStale.value = false
                 _gcodePreview.value = ""
                 launch(Dispatchers.Main) { onResult(true) }
             } catch (e: Exception) {
@@ -7949,18 +7949,19 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
 
     // F61: reload the source 3MF/STL saved for a job back into the Prepare screen.
     // Returns true if the source file existed and loading was started, false if it is missing.
-    fun reopenJobToEdit(job: SliceJob, onMissing: () -> Unit) {
+    fun reopenJobToEdit(job: SliceJob, onMissing: () -> Unit): Boolean {
         val sourcePath = job.sourcePath
         if (sourcePath == null) {
             onMissing()
-            return
+            return false
         }
         val sourceFile = File(sourcePath)
-        if (!sourceFile.exists()) {
+        if (!sourceFile.isFile || !sourceFile.canRead()) {
             onMissing()
-            return
+            return false
         }
         loadModelFromFile(sourceFile)
+        return true
     }
 
     // Copy the sliced gcode to files/jobs/<jobId>/ so Jobs "View G-code" always reads the right
