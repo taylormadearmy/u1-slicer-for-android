@@ -1938,6 +1938,7 @@ fun PrepareScreen(
     val state by viewModel.state.collectAsState()
     val config by viewModel.config.collectAsState()
     val prepareConfig by viewModel.prepareConfig.collectAsState()
+    val supportProcess by viewModel.activeProcessProfile.collectAsState()
     val slicingOverrides by viewModel.slicingOverrides.collectAsState()
     val adaptiveLayerHeight by viewModel.adaptiveLayerHeight.collectAsState()
     val adaptiveLayerHeightRange by viewModel.adaptiveLayerHeightRange.collectAsState()
@@ -2641,6 +2642,8 @@ fun PrepareScreen(
                                 bedTemp = config.bedTemp,
                                 onBedTempChange = { viewModel.setBedTemp(it) },
                                 sourceConfig = sourceConfig,
+                                supportSource = if (effectiveSliceTarget == SlicerTarget.SnapmakerU1)
+                                    sourceConfig.orEmpty() + supportProcess?.keys.orEmpty() else null,
                                 filamentCount = canonicalFilamentList?.size
                                     ?: threeMfInfo?.detectedColors?.size?.takeIf { it > 0 },
                                 extruderPresets = extruderPresets,
@@ -3324,6 +3327,7 @@ fun ConfigCard(
     onAdaptiveLayerHeightChange: ((com.u1.slicer.data.AdaptiveLayerHeightState) -> Unit)? = null,
     nozzleDescription: String? = null,
     settingsError: String? = null,
+    supportSource: Map<String, Any>? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -3395,6 +3399,9 @@ fun ConfigCard(
             }
 
             if (onOverridesChange != null) {
+                if (settingsError == null && supportSource != null) {
+                    com.u1.slicer.ui.SupportPatternAdvice(config, slicingOverrides, supportSource, onOverridesChange)
+                }
                 com.u1.slicer.ui.SlicingOverridesAccordion(
                     overrides = slicingOverrides,
                     onOverridesChange = onOverridesChange,

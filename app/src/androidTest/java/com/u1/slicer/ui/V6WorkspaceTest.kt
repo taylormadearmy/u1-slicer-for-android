@@ -26,6 +26,28 @@ import org.junit.Test
 class V6WorkspaceTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun supportBaseCorrectionPreservesOtherOverrides() {
+        val initial = SlicingOverrides(
+            supports = OverrideValue(OverrideMode.OVERRIDE, true),
+            supportPattern = OverrideValue(OverrideMode.OVERRIDE, "lightning"),
+            wallCount = OverrideValue(OverrideMode.OVERRIDE, 5)
+        )
+        val current = androidx.compose.runtime.mutableStateOf(initial)
+        compose.setContent {
+            Column {
+                SupportPatternAdvice(com.u1.slicer.data.SliceConfig(), current.value, emptyMap()) {
+                    current.value = it
+                }
+            }
+        }
+        val action = compose.onNodeWithText("Use default support base across projects")
+        action.performClick()
+        action.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(initial.copy(supportPattern = OverrideValue(OverrideMode.OVERRIDE, "default")), current.value)
+        }
+    }
+
     @Test fun settingsDraftOnlyCommitsValidInputOnApply() {
         val updates = mutableListOf<SlicingOverrides>()
         compose.setContent {
