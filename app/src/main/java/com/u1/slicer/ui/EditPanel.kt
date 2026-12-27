@@ -52,7 +52,9 @@ import com.u1.slicer.SlicerViewModel
 import com.u1.slicer.util.toFloatLenient
 import com.u1.slicer.data.PerObjectPose
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 
 /**
  * F66 — The Edit panel that appears beneath the inline 3D preview on the
@@ -179,7 +181,7 @@ private fun ObjectScopedEditSection(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Editing this part",
+                        "Editing this object",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -258,13 +260,31 @@ private fun ObjectScopedEditSection(
             ) { Text("Reset scale") }
         }
 
+        val boxes by viewModel.objectBoundingBoxes.collectAsState()
+        val canDelete = boxes.size >= 6
+        var confirmDelete by remember(objIdx, modelVersion) { mutableStateOf(false) }
+        if (confirmDelete && canDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("Delete $name?") },
+                text = { Text("This removes the object and its parts from this plate.") },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmDelete = false
+                        viewModel.deleteObject(objIdx)
+                    }) { Text("Delete") }
+                },
+            )
+        }
         OutlinedButton(
-            onClick = { viewModel.deleteObject(objIdx) },
+            enabled = canDelete,
+            onClick = { confirmDelete = true },
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Delete this object")
+            Text(if (canDelete) "Delete this object" else "Keep at least one object on the plate")
         }
 
         if (volumeCount >= 1) {
@@ -304,8 +324,8 @@ private fun ObjectTransformCard(
     viewModel: SlicerViewModel,
     pose: PerObjectPose,
 ) {
-    var expanded by remember(objIdx) { mutableStateOf(true) }
-    var selectedTab by remember(objIdx) { mutableIntStateOf(0) }
+    var expanded by rememberSaveable(objIdx) { mutableStateOf(true) }
+    var selectedTab by rememberSaveable(objIdx) { mutableIntStateOf(0) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -418,48 +438,78 @@ private fun ObjectRotationControl(
     AxisSlider(
         label = "Rotate X",
         value = pose.rotXDeg,
-        range = 0f..360f,
+        objectIndex = objIdx,
         onChange = { viewModel.setObjectRotation(objIdx, it, pose.rotYDeg, pose.rotZDeg) },
     )
     AxisSlider(
         label = "Rotate Y",
         value = pose.rotYDeg,
-        range = 0f..360f,
+        objectIndex = objIdx,
         onChange = { viewModel.setObjectRotation(objIdx, pose.rotXDeg, it, pose.rotZDeg) },
     )
     AxisSlider(
         label = "Rotate Z",
         value = pose.rotZDeg,
-        range = 0f..360f,
+        objectIndex = objIdx,
         onChange = { viewModel.setObjectRotation(objIdx, pose.rotXDeg, pose.rotYDeg, it) },
     )
 }
+
+internal fun parseRotation(text: String): Float? =
+    text.toFloatLenient()?.takeIf { it in 0f..360f }
+
+internal fun stepRotation(value: Float, step: Int): Float = (value + step + 360f) % 360f
 
 @Composable
 private fun AxisSlider(
     label: String,
     value: Float,
-    range: ClosedFloatingPointRange<Float>,
+    objectIndex: Int,
     onChange: (Float) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 4.dp))
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
+    var draft by rememberSaveable(objectIndex, value) { mutableStateOf(value.toString()) }
+    val degrees = parseRotation(draft)
+    var sliding by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    fun commit(angle: Float) {
+        draft = angle.toString()
+        if (angle != value) onChange(angle)
+        focus.clearFocus()
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { commit(stepRotation(degrees ?: value, -90)) }) { Text("−90°") }
+        androidx.compose.material3.OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            label = { Text("$label (°)") },
+            singleLine = true,
+            isError = degrees == null,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { degrees?.let(::commit) }),
             modifier = Modifier.weight(1f),
         )
-        Text(
-            "${value.roundToInt()}°",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(start = 4.dp),
-        )
+        TextButton(onClick = { commit(stepRotation(degrees ?: value, 90)) }) { Text("+90°") }
     }
+    if (degrees == null) {
+        Text("Enter 0 to 360 degrees", color = MaterialTheme.colorScheme.error)
+    } else if (!sliding && degrees != value) {
+        TextButton(onClick = { commit(degrees) }) { Text("Apply rotation") }
+    }
+    Slider(
+        value = degrees ?: value,
+        onValueChange = {
+            sliding = true
+            draft = it.toString()
+        },
+        onValueChangeFinished = {
+            sliding = false
+            parseRotation(draft)?.let(::commit)
+        },
+        valueRange = 0f..360f,
+    )
 }
 
 /**
@@ -484,7 +534,7 @@ private fun ObjectScaleControl(
     val loadTimeBoxes by viewModel.loadTimeObjectBoundingBoxes.collectAsState()
     val pose = poses[objIdx] ?: com.u1.slicer.data.PerObjectPose()
 
-    var uniformMode by remember(objIdx) { mutableStateOf(true) }
+    var uniformMode by rememberSaveable(objIdx) { mutableStateOf(true) }
     var mmMode by remember(objIdx) { mutableStateOf(false) }
 
     // Load-time per-axis size = the "100%" reference for mm mode. Falls back

@@ -1454,19 +1454,10 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setObjectScale(objIdx: Int, sx: Float, sy: Float, sz: Float) {
-        // v2.10.10: when nothing's been split AND the user hasn't added extra
-        // files (i.e. all native objects come from the single source load —
-        // like Oreo's Object 8 + Object 12 within one .3mf), per-object scale
-        // applies to EVERY object on the bed. The user perceives "the model"
-        // as one entity even though it's multiple ModelObjects internally.
-        // Post-split OR multi-file: per-object scope as before.
-        val isSingleSourceUnsplit = _modelOperations.value.isEmpty() &&
-            additionalModelFiles.isEmpty()
+        // Imported objects remain grouped until the user enables individual editing.
         val objCount = runCatching { native.nativeGetObjectCount() }.getOrDefault(1)
-        val targets = if (isSingleSourceUnsplit && objCount > 1) (0 until objCount).toList()
-                      else listOf(objIdx)
-        Log.d("ScaleDebug", "setObjectScale objIdx=$objIdx scale=($sx, $sy, $sz) " +
-            "targets=$targets (isSingleSourceUnsplit=$isSingleSourceUnsplit, objCount=$objCount)")
+        val targets = prepareScaleTargets(objIdx, objCount, hasMultipleDistinctObjectsVar,
+            _modelOperations.value.isEmpty() && additionalModelFiles.isEmpty())
         val preBoxes = runCatching { native.getObjectBoundingBoxes() }.getOrDefault(floatArrayOf())
         Log.d("ScaleDebug", "preBoxes=${preBoxes.toList()}")
         val updatedPoses = _perObjectPoses.value.toMutableMap()

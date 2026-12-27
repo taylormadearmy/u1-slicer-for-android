@@ -2033,13 +2033,25 @@ fun PrepareScreen(
     // on a multi-plate 3MF, we show the initial-load selector until it is dismissed
     // (the add-to-bed pending state is preserved and will show next).
     val addPending = pendingAddFile
-    if (showPlateSelector && multiPlatePlates.isNotEmpty()) {
+    var choosingReplacement by remember(currentModelName, currentPlateId) { mutableStateOf(false) }
+    var discard by remember(currentModelName, currentPlateId, modelAddVersion) {
+        mutableStateOf<PrepareDiscard?>(null)
+    }
+    if ((showPlateSelector || choosingReplacement) && multiPlatePlates.isNotEmpty()) {
         com.u1.slicer.ui.PlateSelectDialog(
             plates = multiPlatePlates,
             bedSizeXmm = activeMachineConfig.bedSizeX,
             bedSizeYmm = activeMachineConfig.bedSizeY,
-            onSelect = { viewModel.selectPlate(it) },
-            onDismiss = { viewModel.dismissPlateSelector() },
+            onSelect = {
+                if (showPlateSelector) viewModel.selectPlate(it)
+                else discard = preparePlateChange(currentPlateId, it)
+                choosingReplacement = false
+            },
+            onDismiss = {
+                // Cancelling initial import clears the model. Back from Change plate must keep it.
+                if (showPlateSelector) viewModel.dismissPlateSelector()
+                choosingReplacement = false
+            },
             info = threeMfInfo
         )
     } else if (addPending != null && addPending.plates.isNotEmpty()) {
@@ -2068,11 +2080,45 @@ fun PrepareScreen(
         )
     }
 
+    // Determine what to show — even during Slicing/SliceComplete, Prepare shows the model
+    val modelLoaded = state is SlicerViewModel.SlicerState.ModelLoaded ||
+        state is SlicerViewModel.SlicerState.Slicing ||
+        state is SlicerViewModel.SlicerState.Cancelling ||
+        state is SlicerViewModel.SlicerState.SliceComplete
+
+    val printerStatus by printerViewModel.status.collectAsState()
+    val profileError by viewModel.activeMachineProfileError.collectAsState()
+    val machine = prepareMachine(activePrinter, activeMachineProfile.displayName,
+        activeMachineProfile.nozzleDiameter, profileError != null, printerStatus.isConnected)
+    discard?.let { request ->
+        val action = when (request) {
+            PrepareDiscard.Clear -> "Clear plate"
+            is PrepareDiscard.Switch -> "Switch to plate ${request.plate}"
+        }
+        AlertDialog(
+            onDismissRequest = { discard = null },
+            title = { Text("$action?") },
+            text = { Text("Unsaved changes to $currentModelName will be lost.") },
+            dismissButton = { TextButton(onClick = { discard = null }) { Text("Keep editing") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    discard = null
+                    when (request) {
+                        PrepareDiscard.Clear -> viewModel.clearModel()
+                        is PrepareDiscard.Switch -> viewModel.selectPlate(request.plate)
+                    }
+                }) { Text(action) }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
+                    if (modelLoaded) {
+                        PrepareMachineSummary(machine, onNavigateSettings)
+                    } else Column {
                         Text("Your One Slicer", fontWeight = FontWeight.Bold)
                         Text(
                             "☕ Support development",
@@ -2093,8 +2139,11 @@ fun PrepareScreen(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
                 actions = {
-                    if (state !is SlicerViewModel.SlicerState.Idle) {
-                        IconButton(onClick = { viewModel.clearModel() }) {
+                    if (state is SlicerViewModel.SlicerState.ModelLoaded ||
+                        state is SlicerViewModel.SlicerState.SliceComplete || state is SlicerViewModel.SlicerState.Error) {
+                        IconButton(onClick = {
+                            if (currentModelName.isBlank()) viewModel.clearModel() else discard = PrepareDiscard.Clear
+                        }) {
                             Icon(Icons.Default.Clear, "Clear model")
                         }
                     }
@@ -2115,12 +2164,6 @@ fun PrepareScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
-        // Determine what to show — even during Slicing/SliceComplete, Prepare shows the model
-        val modelLoaded = state is SlicerViewModel.SlicerState.ModelLoaded ||
-                state is SlicerViewModel.SlicerState.Slicing ||
-                state is SlicerViewModel.SlicerState.Cancelling ||
-                state is SlicerViewModel.SlicerState.SliceComplete
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2129,14 +2172,14 @@ fun PrepareScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .then(if (modelLoaded) Modifier else Modifier.verticalScroll(rememberScrollState()))
                     .padding(horizontal = 16.dp)
-                    // Extra top padding when model loaded to make room for the sticky slice button
-                .padding(top = if (modelLoaded) 72.dp else 16.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .padding(top = if (modelLoaded) 72.dp else 16.dp, bottom = if (modelLoaded) 0.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
-                    BambuBetaSupportNotice()
+                if (!modelLoaded) {
+                    PrepareMachineSummary(machine, onNavigateSettings)
+                    if (activePrinter?.kind == PrinterKind.BAMBU_LAN) BambuBetaSupportNotice()
                 }
                 if (sessionResumeOffer != null && state is SlicerViewModel.SlicerState.Idle) {
                     SessionResumeBanner(
@@ -2147,29 +2190,6 @@ fun PrepareScreen(
                 }
                 if (silentRestoreInProgress) {
                     SilentRestoreIndicator()
-                }
-                if (anyMixAssigned && modelLoaded) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            androidx.compose.material.icons.Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            "Printer slot colors govern this print because a ColorMix is assigned.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
                 }
                 when {
                     state is SlicerViewModel.SlicerState.Idle -> {
@@ -2207,408 +2227,435 @@ fun PrepareScreen(
                     }
                     modelLoaded -> {
                         val info = resolvePreparePreviewModelInfo(state, modelInfo)
-                        if (canUseEmbeddedProject) {
-                            BambuProjectModeCard(
-                                selectedEmbeddedProject = useEmbeddedProject,
-                                plateId = embeddedGcodeProject!!.selectedPlateId,
-                                onSelectEmbeddedProject = { useEmbeddedProject = true },
-                                onSelectReslice = { useEmbeddedProject = false },
-                            )
+                        val scope = remember(topLevelSelection, currentPlateId, modelAddVersion, currentModelName) {
+                            val obj = topLevelSelection.objectIndex
+                            val part = topLevelSelection.volumeIndex
+                            prepareScope(currentPlateId, topLevelSelection, obj?.let(viewModel::objectName),
+                                if (obj != null && part != null) viewModel.volumeName(obj, part) else null)
                         }
-                        // Inline 3D model preview
-                        val modelPath = viewModel.previewModelPath
-                        if (modelPath != null && (
-                            modelPath.endsWith(".stl", ignoreCase = true) ||
-                            modelPath.endsWith(".3mf", ignoreCase = true)
-                        )) {
-                            var showInfoDialog by remember { mutableStateOf(false) }
-                            // B109 review: observe rotatedMeshSizeXY so this composable
-                            // recomposes when the rotated preview mesh's AABB updates
-                            // (typically ~300ms after the user rotates). On recomposition
-                            // `getPlacementPositions()` re-evaluates with the refined
-                            // bounds, snapping the auto-centered position to where the
-                            // renderer actually draws the rotated model. Unused locally —
-                            // the observation alone is what triggers recomposition.
-                            @Suppress("UNUSED_VARIABLE")
-                            val rotatedMeshSizeXY by viewModel.rotatedMeshSizeXY.collectAsState()
-                            val positions = viewModel.getPlacementPositions()
-                            val loadedInfo = info
-                            // fix35: Smart Paint as a top-right overlay icon on the 3D viewer.
-                            // Replaces the two inline TextButton/OutlinedButton blocks that
-                            // previously appeared below PrintSetupSection. Both painted and
-                            // single-colour models go through the same code path now (the
-                            // pipeline branches internally based on colorMapping / paint data).
-                            val smartPaintAvailable =
-                                state is SlicerViewModel.SlicerState.ModelLoaded ||
-                                state is SlicerViewModel.SlicerState.SliceComplete
-                            val smartPaintCallback: (() -> Unit)? = if (smartPaintAvailable) {
-                                {
-                                    val container = (context.applicationContext as U1SlicerApplication).container
-                                    val path = viewModel.currentModelPath
-                                    if (path != null) {
-                                        val cachedResult = (container.aiPaintViewModel.uiState.value as? com.u1.slicer.aipaint.AiPaintUiState.Result)?.state
-                                        val isReedit = cachedResult != null &&
-                                            com.u1.slicer.aipaint.AiPaintViewModel.isSamePainting(
-                                                cachedResult.paintedModelPath, path
-                                            )
-                                        if (!isReedit) {
-                                            container.aiPaintViewModel.runPipeline(
-                                                path,
-                                                viewModel.nativeLib,
-                                                printerColours = viewModel.activeExtruderColors.value
-                                                    .takeIf { it.isNotEmpty() },
-                                                sourceDisplayName = viewModel.modelFileName.value,
-                                            )
+                        PreparePanes(currentModelName, scope, topLevelSelection.objectIndex, viewModel::deselect, viewer = {
+                            // Inline 3D model preview
+                            val modelPath = viewModel.previewModelPath
+                            if (modelPath != null && (
+                                modelPath.endsWith(".stl", ignoreCase = true) ||
+                                modelPath.endsWith(".3mf", ignoreCase = true)
+                            )) {
+                                var showInfoDialog by remember { mutableStateOf(false) }
+                                // B109 review: observe rotatedMeshSizeXY so this composable
+                                // recomposes when the rotated preview mesh's AABB updates
+                                // (typically ~300ms after the user rotates). On recomposition
+                                // `getPlacementPositions()` re-evaluates with the refined
+                                // bounds, snapping the auto-centered position to where the
+                                // renderer actually draws the rotated model. Unused locally —
+                                // the observation alone is what triggers recomposition.
+                                @Suppress("UNUSED_VARIABLE")
+                                val rotatedMeshSizeXY by viewModel.rotatedMeshSizeXY.collectAsState()
+                                val positions = viewModel.getPlacementPositions()
+                                val loadedInfo = info
+                                // fix35: Smart Paint as a top-right overlay icon on the 3D viewer.
+                                // Replaces the two inline TextButton/OutlinedButton blocks that
+                                // previously appeared below PrintSetupSection. Both painted and
+                                // single-colour models go through the same code path now (the
+                                // pipeline branches internally based on colorMapping / paint data).
+                                val smartPaintAvailable =
+                                    state is SlicerViewModel.SlicerState.ModelLoaded ||
+                                    state is SlicerViewModel.SlicerState.SliceComplete
+                                val smartPaintCallback: (() -> Unit)? = if (smartPaintAvailable) {
+                                    {
+                                        val container = (context.applicationContext as U1SlicerApplication).container
+                                        val path = viewModel.currentModelPath
+                                        if (path != null) {
+                                            val cachedResult = (container.aiPaintViewModel.uiState.value as? com.u1.slicer.aipaint.AiPaintUiState.Result)?.state
+                                            val isReedit = cachedResult != null &&
+                                                com.u1.slicer.aipaint.AiPaintViewModel.isSamePainting(
+                                                    cachedResult.paintedModelPath, path
+                                                )
+                                            if (!isReedit) {
+                                                container.aiPaintViewModel.runPipeline(
+                                                    path,
+                                                    viewModel.nativeLib,
+                                                    printerColours = viewModel.activeExtruderColors.value
+                                                        .takeIf { it.isNotEmpty() },
+                                                    sourceDisplayName = viewModel.modelFileName.value,
+                                                )
+                                            }
+                                            onNavigateAiPaint()
                                         }
-                                        onNavigateAiPaint()
                                     }
+                                } else null
+                                val isReeditSmartPaint = remember(modelPath) {
+                                    val container = (context.applicationContext as U1SlicerApplication).container
+                                    val cachedResult = (container.aiPaintViewModel.uiState.value as? com.u1.slicer.aipaint.AiPaintUiState.Result)?.state
+                                    cachedResult != null &&
+                                        com.u1.slicer.aipaint.AiPaintViewModel.isSamePainting(
+                                            cachedResult.paintedModelPath, modelPath
+                                        )
                                 }
-                            } else null
-                            val isReeditSmartPaint = remember(modelPath) {
-                                val container = (context.applicationContext as U1SlicerApplication).container
-                                val cachedResult = (container.aiPaintViewModel.uiState.value as? com.u1.slicer.aipaint.AiPaintUiState.Result)?.state
-                                cachedResult != null &&
-                                    com.u1.slicer.aipaint.AiPaintViewModel.isSamePainting(
-                                        cachedResult.paintedModelPath, modelPath
+                                val f66Selection by viewModel.selection.collectAsState()
+                                val f66Poses by viewModel.perObjectPoses.collectAsState()
+                                val f66LoadTimePoses by viewModel.loadTimePoses.collectAsState()
+                                val f66AnyRotationDirty = f66Poses.any { (k, v) ->
+                                    val b = f66LoadTimePoses[k] ?: com.u1.slicer.data.PerObjectPose()
+                                    v.rotXDeg != b.rotXDeg || v.rotYDeg != b.rotYDeg || v.rotZDeg != b.rotZDeg
+                                }
+                                val f66AnyScaleDirty = f66Poses.any { (k, v) ->
+                                    val b = f66LoadTimePoses[k] ?: com.u1.slicer.data.PerObjectPose()
+                                    v.scaleX != b.scaleX || v.scaleY != b.scaleY || v.scaleZ != b.scaleZ
+                                }
+                                if (machine.available) InlineModelPreview(
+                                    modelFilePath = modelPath,
+                                    modelTriangleCount = loadedInfo?.triangleCount ?: 0,
+                                    selectedObjectIndex = f66Selection.objectIndex,
+                                    onObjectTapped = { idx -> viewModel.selectObject(idx) },
+                                    onEmptyTap = { viewModel.deselect() },
+                                    onAutoOrientAll = { viewModel.launchAutoOrientAll() },
+                                    onAutoArrangeAll = { viewModel.launchAutoArrangeAll() },
+                                    onResetAllRotations = if (f66AnyRotationDirty) {
+                                        { viewModel.resetAllRotations() }
+                                    } else null,
+                                    onResetAllScales = if (f66AnyScaleDirty) {
+                                        { viewModel.resetAllScales() }
+                                    } else null,
+                                    onFullScreen = if (modelPath.endsWith(".stl", ignoreCase = true))
+                                        onNavigateModelViewer else ({}),
+                                    bedSizeMm = activeMachineConfig.bedSizeX,
+                                    bedSizeYMm = activeMachineConfig.bedSizeY,
+                                    bedStlAsset = activeMachineProfile.bedStlAsset,
+                                    machineFamily = activeMachineProfile.family,
+                                    extruderColors = extruderColors,
+                                    extruderMap = viewModel.buildExtruderMap(),
+                                    colorMapping = colorMapping,
+                                    hasPaintData = threeMfInfo?.hasPaintData == true,
+                                    objectPositions = positions,
+                                    modelSizeX = loadedInfo?.sizeX ?: 0f,
+                                    modelSizeY = loadedInfo?.sizeY ?: 0f,
+                                    modelSizeZ = loadedInfo?.sizeZ ?: 0f,
+                                    wipeTowerEnabled = config.wipeTowerEnabled,
+                                    wipeTowerX = config.wipeTowerX,
+                                    wipeTowerY = config.wipeTowerY,
+                                    wipeTowerWidth = resolveWipeTowerWidth(config, slicingOverrides),
+                                    wipeTowerDepth = resolveWipeTowerDepth(loadedInfo?.sizeZ ?: 0f, slicingOverrides),
+                                    onPositionsChanged = { pos, towerPos ->
+                                        viewModel.applyPlacementPositions(pos, towerPos)
+                                    },
+                                    onInfoClick = { showInfoDialog = true },
+                                    modelScale = modelScale,
+                                    modelRotation = modelRotation,
+                                    cameraState = sharedPreviewCameraState,
+                                    onCameraStateChange = onSharedPreviewCameraStateChange,
+                                    onViewerReady = { captureViewer = it },
+                                    onResetView = { captureViewer?.resetView(); onResetPreviewCamera?.invoke() },
+                                    layerToolOnly = layerToolOnly,
+                                    layerToolSegments = threeMfInfo?.layerToolSegments,
+                                    resolvedFilamentColors = resolvedFilamentColors,
+                                    meshAlignedFilamentColors = meshAlignedFilamentColors,
+                                    cachedMesh = if (viewModel.cachedPrepareMeshPath == modelPath) viewModel.cachedPrepareMesh else null,
+                                    onMeshCached = { mesh ->
+                                        viewModel.cachedPrepareMeshPath = modelPath
+                                        viewModel.cachedPrepareMesh = mesh
+                                        // B109 review: feed the mesh's rotated AABB to the
+                                        // ViewModel so getPlacementPositions / setCopyCount
+                                        // can use it for auto-center + bed-warning math
+                                        // (matches what the renderer draws). Pre-scale —
+                                        // the helper applies modelScale.
+                                        viewModel.setRotatedMeshSize(
+                                            mesh.maxX - mesh.minX,
+                                            mesh.maxY - mesh.minY,
+                                        )
+                                        // F81: notify when a large preview mesh finishes
+                                        // building so background users know Prepare is ready.
+                                        val tris = mesh.vertexCount / 3
+                                        viewModel.onPreparePreviewReady(tris)
+                                    },
+                                    loadTimeInstanceOffsets = loadTimeInstanceOffsets,
+                                    nativeSliceStateDirty = nativeSliceStateDirty,
+                                    perObjectSizes = if (hasMultipleDistinctObjects) objectBoundingBoxes else floatArrayOf(),
+                                    modelAddVersion = modelAddVersion,
+                                    multiObjectPositions = multiObjectPositions,
+                                    onSmartPaint = smartPaintCallback,
+                                    isReeditSmartPaint = isReeditSmartPaint,
+                                )
+                                else Text("Choose a valid profile in printer settings to see the bed and slice.")
+                                if (showInfoDialog && loadedInfo != null) {
+                                    ModelInfoDialog(
+                                        info = loadedInfo,
+                                        threeMfInfo = threeMfInfo,
+                                        exportArtifacts = viewModel.getExportableModelArtifacts(),
+                                        config = config,
+                                        onToggleWipeTower = { viewModel.togglePrimeTower() },
+                                        onReassign = { viewModel.showMultiColorReassign() },
+                                        onExportSanitized = onExportSanitized3mf,
+                                        onExportEmbedded = onExportSanitizedEmbedded3mf,
+                                        onCopyDebugSummary = onCopyModelDebugSummary,
+                                        onDismiss = { showInfoDialog = false }
                                     )
+                                }
                             }
-                            val f66Selection by viewModel.selection.collectAsState()
-                            val f66Poses by viewModel.perObjectPoses.collectAsState()
-                            val f66LoadTimePoses by viewModel.loadTimePoses.collectAsState()
-                            val f66AnyRotationDirty = f66Poses.any { (k, v) ->
-                                val b = f66LoadTimePoses[k] ?: com.u1.slicer.data.PerObjectPose()
-                                v.rotXDeg != b.rotXDeg || v.rotYDeg != b.rotYDeg || v.rotZDeg != b.rotZDeg
+                        }) {
+                            if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
+                                BambuBetaSupportNotice()
                             }
-                            val f66AnyScaleDirty = f66Poses.any { (k, v) ->
-                                val b = f66LoadTimePoses[k] ?: com.u1.slicer.data.PerObjectPose()
-                                v.scaleX != b.scaleX || v.scaleY != b.scaleY || v.scaleZ != b.scaleZ
-                            }
-                            if (com.u1.slicer.slice.isLocalSliceAvailable(activePrinter)) InlineModelPreview(
-                                modelFilePath = modelPath,
-                                modelTriangleCount = loadedInfo?.triangleCount ?: 0,
-                                selectedObjectIndex = f66Selection.objectIndex,
-                                onObjectTapped = { idx -> viewModel.selectObject(idx) },
-                                onEmptyTap = { viewModel.deselect() },
-                                onAutoOrientAll = { viewModel.launchAutoOrientAll() },
-                                onAutoArrangeAll = { viewModel.launchAutoArrangeAll() },
-                                onResetAllRotations = if (f66AnyRotationDirty) {
-                                    { viewModel.resetAllRotations() }
-                                } else null,
-                                onResetAllScales = if (f66AnyScaleDirty) {
-                                    { viewModel.resetAllScales() }
-                                } else null,
-                                onFullScreen = if (modelPath.endsWith(".stl", ignoreCase = true))
-                                    onNavigateModelViewer else ({}),
-                                bedSizeMm = activeMachineConfig.bedSizeX,
-                                bedSizeYMm = activeMachineConfig.bedSizeY,
-                                bedStlAsset = activeMachineProfile.bedStlAsset,
-                                machineFamily = activeMachineProfile.family,
-                                extruderColors = extruderColors,
-                                extruderMap = viewModel.buildExtruderMap(),
-                                colorMapping = colorMapping,
-                                hasPaintData = threeMfInfo?.hasPaintData == true,
-                                objectPositions = positions,
-                                modelSizeX = loadedInfo?.sizeX ?: 0f,
-                                modelSizeY = loadedInfo?.sizeY ?: 0f,
-                                modelSizeZ = loadedInfo?.sizeZ ?: 0f,
-                                wipeTowerEnabled = config.wipeTowerEnabled,
-                                wipeTowerX = config.wipeTowerX,
-                                wipeTowerY = config.wipeTowerY,
-                                wipeTowerWidth = resolveWipeTowerWidth(config, slicingOverrides),
-                                wipeTowerDepth = resolveWipeTowerDepth(loadedInfo?.sizeZ ?: 0f, slicingOverrides),
-                                onPositionsChanged = { pos, towerPos ->
-                                    viewModel.applyPlacementPositions(pos, towerPos)
-                                },
-                                onInfoClick = { showInfoDialog = true },
-                                modelScale = modelScale,
-                                modelRotation = modelRotation,
-                                cameraState = sharedPreviewCameraState,
-                                onCameraStateChange = onSharedPreviewCameraStateChange,
-                                onViewerReady = { captureViewer = it },
-                                onResetView = { captureViewer?.resetView(); onResetPreviewCamera?.invoke() },
-                                layerToolOnly = layerToolOnly,
-                                layerToolSegments = threeMfInfo?.layerToolSegments,
-                                resolvedFilamentColors = resolvedFilamentColors,
-                                meshAlignedFilamentColors = meshAlignedFilamentColors,
-                                cachedMesh = if (viewModel.cachedPrepareMeshPath == modelPath) viewModel.cachedPrepareMesh else null,
-                                onMeshCached = { mesh ->
-                                    viewModel.cachedPrepareMeshPath = modelPath
-                                    viewModel.cachedPrepareMesh = mesh
-                                    // B109 review: feed the mesh's rotated AABB to the
-                                    // ViewModel so getPlacementPositions / setCopyCount
-                                    // can use it for auto-center + bed-warning math
-                                    // (matches what the renderer draws). Pre-scale —
-                                    // the helper applies modelScale.
-                                    viewModel.setRotatedMeshSize(
-                                        mesh.maxX - mesh.minX,
-                                        mesh.maxY - mesh.minY,
+                            if (anyMixAssigned) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        androidx.compose.material.icons.Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    // F81: notify when a large preview mesh finishes
-                                    // building so background users know Prepare is ready.
-                                    val tris = mesh.vertexCount / 3
-                                    viewModel.onPreparePreviewReady(tris)
-                                },
-                                loadTimeInstanceOffsets = loadTimeInstanceOffsets,
-                                nativeSliceStateDirty = nativeSliceStateDirty,
-                                perObjectSizes = if (hasMultipleDistinctObjects) objectBoundingBoxes else floatArrayOf(),
-                                modelAddVersion = modelAddVersion,
-                                multiObjectPositions = multiObjectPositions,
-                                onSmartPaint = smartPaintCallback,
-                                isReeditSmartPaint = isReeditSmartPaint,
-                            )
-                            else Text("Import a machine profile in Settings to display this printer's bed.")
-                            if (showInfoDialog && loadedInfo != null) {
-                                ModelInfoDialog(
-                                    info = loadedInfo,
-                                    threeMfInfo = threeMfInfo,
-                                    exportArtifacts = viewModel.getExportableModelArtifacts(),
-                                    config = config,
-                                    onToggleWipeTower = { viewModel.togglePrimeTower() },
-                                    onReassign = { viewModel.showMultiColorReassign() },
-                                    onExportSanitized = onExportSanitized3mf,
-                                    onExportEmbedded = onExportSanitizedEmbedded3mf,
-                                    onCopyDebugSummary = onCopyModelDebugSummary,
-                                    onDismiss = { showInfoDialog = false }
+                                    Text(
+                                        "Printer slot colors govern this print because a ColorMix is assigned.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                            if (canUseEmbeddedProject) {
+                                BambuProjectModeCard(
+                                    selectedEmbeddedProject = useEmbeddedProject,
+                                    plateId = embeddedGcodeProject!!.selectedPlateId,
+                                    onSelectEmbeddedProject = { useEmbeddedProject = true },
+                                    onSelectReslice = { useEmbeddedProject = false },
                                 )
                             }
-                        }
-                        // F66 — Edit panel: bed-wide controls when nothing is
-                        // selected, object-scoped controls (Auto-orient, Split,
-                        // Reset rotation/scale, Parts panel) when an object is.
-                        if (currentModelName.isNotEmpty()) {
-                            if (hasMultipleDistinctObjects) {
-                                com.u1.slicer.ui.ObjectBrowser(
+                            // F66 — Edit panel: bed-wide controls when nothing is
+                            // selected, object-scoped controls (Auto-orient, Split,
+                            // Reset rotation/scale, Parts panel) when an object is.
+                            if (currentModelName.isNotEmpty()) {
+                                if (hasMultipleDistinctObjects) {
+                                    com.u1.slicer.ui.ObjectBrowser(
+                                        viewModel = viewModel,
+                                        objectCount = objectBoundingBoxes.size / 3,
+                                        modelVersion = modelAddVersion,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    )
+                                } else if (remember(modelAddVersion, state, hasMultipleDistinctObjects) {
+                                        viewModel.canEditImportedObjectsIndividually()
+                                    }) {
+                                    OutlinedButton(onClick = viewModel::launchEditImportedObjectsIndividually) {
+                                        Text("Edit objects individually")
+                                    }
+                                }
+                                com.u1.slicer.ui.EditPanel(
                                     viewModel = viewModel,
-                                    objectCount = objectBoundingBoxes.size / 3,
-                                    modelVersion = modelAddVersion,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                 )
-                            } else if (remember(modelAddVersion, state, hasMultipleDistinctObjects) {
-                                    viewModel.canEditImportedObjectsIndividually()
-                                }) {
-                                OutlinedButton(onClick = viewModel::launchEditImportedObjectsIndividually) {
-                                    Text("Edit objects individually")
-                                }
                             }
-                            com.u1.slicer.ui.EditPanel(
-                                viewModel = viewModel,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            )
-                        }
-                        // File/plate label row — always shown when a model is loaded
-                        if (currentModelName.isNotEmpty()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (multiPlatePlates.isNotEmpty()) {
-                                    AssistChip(
-                                        onClick = { viewModel.reopenPlateSelector() },
-                                        label = { Text("Change plate") },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Default.Layers,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    )
-                                }
-                                BadgedBox(
-                                    badge = {
-                                        com.u1.slicer.ui.BetaPill()
-                                    }
+                            if (topLevelSelection.objectIndex != null) {
+                                HorizontalDivider()
+                                Text("Whole plate", style = MaterialTheme.typography.titleMedium)
+                            }
+                            // Plate actions
+                            if (currentModelName.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    AssistChip(
-                                        onClick = onAddFileToBed,
-                                        label = { Text("Add to bed") },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Default.Add,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                    if (multiPlatePlates.isNotEmpty()) {
+                                        AssistChip(
+                                            onClick = { choosingReplacement = true },
+                                            label = { Text("Change plate") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Layers,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        )
+                                    }
+                                    BadgedBox(
+                                        badge = {
+                                            com.u1.slicer.ui.BetaPill()
                                         }
-                                    )
+                                    ) {
+                                        AssistChip(
+                                            onClick = onAddFileToBed,
+                                            label = { Text("Add to bed") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Add,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
-                                val displayName = currentModelName
-                                    .removeSuffix(".3mf")
-                                    .removeSuffix(".stl")
-                                    .removeSuffix(".obj")
-                                    .removeSuffix(".step")
-                                val plateLabel = if (currentPlateId > 0) " · Plate $currentPlateId" else ""
-                                Text(
-                                    text = "$displayName$plateLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                            }
+                            // Inline filament list + prime tower toggle
+                            val filamentOverrides by viewModel.filamentOverrides.collectAsState()
+                            // B128: per-filament (material, temp) resolved by the same
+                            // function the slice uses, so the chip strip shows the file's
+                            // declared materials and never diverges from the slice.
+                            val filamentMaterials by viewModel.displayedFilamentMaterials.collectAsState()
+                            val displayFileIndices = viewModel.displayedFilamentFileIndices()
+                            val hasDisplayRemap = displayFileIndices.withIndex().any { it.index != it.value }
+                            val displayOverrides = if (hasDisplayRemap) displayFileIndices.mapIndexedNotNull { row, fileIndex ->
+                                filamentOverrides[fileIndex]?.let { row to it }
+                            }.toMap() else filamentOverrides
+                            val displayMaterials = if (hasDisplayRemap) displayFileIndices.mapNotNull {
+                                filamentMaterials.getOrNull(it)
+                            } else filamentMaterials
+                            if (effectiveSliceTarget == SlicerTarget.SnapmakerU1 && machine.available) {
+                                com.u1.slicer.ui.printer.U1PrepareNozzleSettings(
+                                    printer = activePrinter,
+                                    onSave = printerViewModel::savePrinterDraft,
+                                    onTest = printerViewModel::testPrinterDraft,
+                                    onNavigateSettings = onNavigateSettings,
                                 )
                             }
-                        }
-                        // Inline filament list + prime tower toggle
-                        val filamentOverrides by viewModel.filamentOverrides.collectAsState()
-                        // B128: per-filament (material, temp) resolved by the same
-                        // function the slice uses, so the chip strip shows the file's
-                        // declared materials and never diverges from the slice.
-                        val filamentMaterials by viewModel.displayedFilamentMaterials.collectAsState()
-                        val displayFileIndices = viewModel.displayedFilamentFileIndices()
-                        val hasDisplayRemap = displayFileIndices.withIndex().any { it.index != it.value }
-                        val displayOverrides = if (hasDisplayRemap) displayFileIndices.mapIndexedNotNull { row, fileIndex ->
-                            filamentOverrides[fileIndex]?.let { row to it }
-                        }.toMap() else filamentOverrides
-                        val displayMaterials = if (hasDisplayRemap) displayFileIndices.mapNotNull {
-                            filamentMaterials.getOrNull(it)
-                        } else filamentMaterials
-                        if (effectiveSliceTarget == SlicerTarget.SnapmakerU1) {
-                            com.u1.slicer.ui.printer.U1PrepareNozzleSettings(
-                                printer = activePrinter,
-                                onSave = printerViewModel::savePrinterDraft,
-                                onTest = printerViewModel::testPrinterDraft,
-                                onNavigateSettings = onNavigateSettings,
-                            )
-                        }
-                        PrintSetupSection(
-                            detectedColors = threeMfInfo?.detectedColors ?: emptyList(),
-                            colorMapping = colorMapping,
-                            canonicalColourRemaps = canonicalColourRemaps,
-                            availableMixes = if (mixesAvailable) {
-                                com.u1.slicer.data.MixSlotOrdering.activeOrder(
-                                    projectMixes,
-                                    libraryMixes,
-                                    com.u1.slicer.aipaint.SegmentationCascade.TARGET_SLOTS,
-                                )
-                            } else {
-                                emptyList()
-                            },
-                            onCanonicalColourRemapsChange = viewModel::setCanonicalColourRemaps,
-                            extruderPresets = extruderPresets,
-                            slotCount = activeMachineProfile.extruderCount.coerceIn(1, 4),
-                            syncFilamentPresets = prepareSyncPresets,
-                            isBambuPrinter = activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN,
-                            filaments = filaments,
-                            filamentMaterials = displayMaterials,
-                            anyMixAssigned = anyMixAssigned,
-                            onMappingChange = { newMapping ->
-                                viewModel.applyMultiColorAssignments(newMapping, extruderPresets, filaments)
-                            },
-                            onAutoMap = {
-                                viewModel.reAutoMapColors(extruderPresets, filaments)
-                            },
-                            filamentOverrides = displayOverrides,
-                            onMaterialOverride = { idx, material ->
-                                viewModel.setDisplayedFilamentMaterialOverride(idx, material)
-                            },
-                            onColorOverride = { idx, color ->
-                                viewModel.setDisplayedFilamentColorOverride(idx, color)
-                            },
-                            importedMixRecipe = displayedMixRecipe,
-                            mixRecipeSource = mixRecipeSource,
-                            onViewImportedMixRecipe = { showImportedRecipeDialog = true },
-                            onPrimaryImportedMixRecipeAction = {
-                                when (displayedMixRecipe?.source) {
-                                    MixedFilamentDefinitionSource.FILE_EMBEDDED,
-                                    MixedFilamentDefinitionSource.NONE -> viewModel.createEditableImportedMixCopy()
-                                    MixedFilamentDefinitionSource.MANAGER_STATE -> viewModel.revertToImportedMixRecipe()
-                                    null -> Unit
-                                }
-                            },
-                            hasPerVolumeOverrides = perVolumeExtruders.isNotEmpty(),
-                            onRestoreAllFilamentAssignments = { viewModel.clearAllFilamentAssignments() },
-                            // Task 3: Mixes subsection folded into this card.
-                            mixSlotsContent = if (mixesAvailable) {
-                                {
-                                    PrepareMixSlotsSectionContent(
-                                        viewModel = viewModel,
-                                        extruderPresets = extruderPresets,
-                                        slotCount = activeMachineProfile.extruderCount.coerceIn(1, 4),
+                            PrintSetupSection(
+                                detectedColors = threeMfInfo?.detectedColors ?: emptyList(),
+                                colorMapping = colorMapping,
+                                canonicalColourRemaps = canonicalColourRemaps,
+                                availableMixes = if (mixesAvailable) {
+                                    com.u1.slicer.data.MixSlotOrdering.activeOrder(
+                                        projectMixes,
+                                        libraryMixes,
+                                        com.u1.slicer.aipaint.SegmentationCascade.TARGET_SLOTS,
                                     )
-                                }
-                            } else {
-                                null
-                            },
-                        )
-                        if (effectiveSliceTarget == SlicerTarget.BambuH2D) {
-                            val h2dColors = canonicalFilamentList
-                                ?.filaments
-                                ?.map { it.color }
-                                ?.takeIf { it.isNotEmpty() }
-                                ?: threeMfInfo?.detectedColors?.takeIf { it.isNotEmpty() }
-                                ?: listOf(extruderPresets.firstOrNull()?.color ?: "#FFFFFF")
-                            val h2dMaterials = filamentMaterials
-                                .map { it.first }
-                                .takeIf { it.isNotEmpty() }
-                                ?: h2dColors.indices.map { index ->
-                                    val mappedSlot = colorMapping?.getOrNull(index) ?: index
-                                    extruderPresets.firstOrNull { it.index == mappedSlot }?.materialType
-                                        ?: "PLA"
-                                }
-                            com.u1.slicer.ui.H2DNozzleAssignmentCard(
-                                filamentColors = h2dColors,
-                                filamentMaterials = h2dMaterials,
-                                assignments = h2dNozzleAssignments,
-                                onAssignmentsChange = viewModel::setH2DFilamentNozzleAssignments,
+                                } else {
+                                    emptyList()
+                                },
+                                onCanonicalColourRemapsChange = viewModel::setCanonicalColourRemaps,
+                                extruderPresets = extruderPresets,
+                                slotCount = activeMachineProfile.extruderCount.coerceIn(1, 4),
+                                syncFilamentPresets = prepareSyncPresets,
+                                isBambuPrinter = activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN,
+                                filaments = filaments,
+                                filamentMaterials = displayMaterials,
+                                anyMixAssigned = anyMixAssigned,
+                                onMappingChange = { newMapping ->
+                                    viewModel.applyMultiColorAssignments(newMapping, extruderPresets, filaments)
+                                },
+                                onAutoMap = {
+                                    viewModel.reAutoMapColors(extruderPresets, filaments)
+                                },
+                                filamentOverrides = displayOverrides,
+                                onMaterialOverride = { idx, material ->
+                                    viewModel.setDisplayedFilamentMaterialOverride(idx, material)
+                                },
+                                onColorOverride = { idx, color ->
+                                    viewModel.setDisplayedFilamentColorOverride(idx, color)
+                                },
+                                importedMixRecipe = displayedMixRecipe,
+                                mixRecipeSource = mixRecipeSource,
+                                onViewImportedMixRecipe = { showImportedRecipeDialog = true },
+                                onPrimaryImportedMixRecipeAction = {
+                                    when (displayedMixRecipe?.source) {
+                                        MixedFilamentDefinitionSource.FILE_EMBEDDED,
+                                        MixedFilamentDefinitionSource.NONE -> viewModel.createEditableImportedMixCopy()
+                                        MixedFilamentDefinitionSource.MANAGER_STATE -> viewModel.revertToImportedMixRecipe()
+                                        null -> Unit
+                                    }
+                                },
+                                hasPerVolumeOverrides = perVolumeExtruders.isNotEmpty(),
+                                onRestoreAllFilamentAssignments = { viewModel.clearAllFilamentAssignments() },
+                                // Task 3: Mixes subsection folded into this card.
+                                mixSlotsContent = if (mixesAvailable) {
+                                    {
+                                        PrepareMixSlotsSectionContent(
+                                            viewModel = viewModel,
+                                            extruderPresets = extruderPresets,
+                                            slotCount = activeMachineProfile.extruderCount.coerceIn(1, 4),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                             )
-                        }
-                        // fix35: Smart Paint moved to a top-right overlay icon on InlineModelPreview
-                        // (the painted-model inline TextButton previously here is gone).
-                        // Scale & copies controls — hidden when an object is selected
-                        // so the bed-wide controls don't compete with the per-object
-                        // controls in the EditPanel below.
-                        if (topLevelSelection.objectIndex == null) {
-                            ScaleSection(
-                                scale = modelScale,
-                                onScaleChange = { viewModel.setModelScale(it) },
+                            if (effectiveSliceTarget == SlicerTarget.BambuH2D) {
+                                val h2dColors = canonicalFilamentList
+                                    ?.filaments
+                                    ?.map { it.color }
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?: threeMfInfo?.detectedColors?.takeIf { it.isNotEmpty() }
+                                    ?: listOf(extruderPresets.firstOrNull()?.color ?: "#FFFFFF")
+                                val h2dMaterials = filamentMaterials
+                                    .map { it.first }
+                                    .takeIf { it.isNotEmpty() }
+                                    ?: h2dColors.indices.map { index ->
+                                        val mappedSlot = colorMapping?.getOrNull(index) ?: index
+                                        extruderPresets.firstOrNull { it.index == mappedSlot }?.materialType
+                                            ?: "PLA"
+                                    }
+                                com.u1.slicer.ui.H2DNozzleAssignmentCard(
+                                    filamentColors = h2dColors,
+                                    filamentMaterials = h2dMaterials,
+                                    assignments = h2dNozzleAssignments,
+                                    onAssignmentsChange = viewModel::setH2DFilamentNozzleAssignments,
+                                )
+                            }
+                            // fix35: Smart Paint moved to a top-right overlay icon on InlineModelPreview
+                            // (the painted-model inline TextButton previously here is gone).
+                            // Scale & copies controls — hidden when an object is selected
+                            // so the bed-wide controls don't compete with the per-object
+                            // controls in the EditPanel below.
+                            if (topLevelSelection.objectIndex == null) {
+                                ScaleSection(
+                                    scale = modelScale,
+                                    onScaleChange = { viewModel.setModelScale(it) },
+                                    bedSizeX = activeMachineConfig.bedSizeX,
+                                    bedSizeY = activeMachineConfig.bedSizeY,
+                                    maxPrintHeight = activeMachineConfig.maxPrintHeight,
+                                    copyCount = copyCount,
+                                    onSetCopyCount = viewModel::setCopyCount,
+                                    copyBedWarning = copyBedWarning,
+                                    rotation = modelRotation,
+                                    onRotationChange = { viewModel.setModelRotation(it) },
+                                    loadTimeSize = modelInfo?.let { Triple(it.sizeX, it.sizeY, it.sizeZ) },
+                                    // B132c follow-up: hide whole-model Copies in
+                                    // multi-object mode — per-object Copy lives in the
+                                    // selection Edit panel instead.
+                                    multiObjectMode = hasMultipleDistinctObjects,
+                                )
+                            }
+                            // Phase 2 §4 Step 7 / Task 3 UX consolidation: the single-colour
+                            // Filament card (SingleColorFilamentRow) has been merged into
+                            // PrintSetupSection above — that composable already handles the
+                            // STL/single-filament case by synthesising a fallback from the
+                            // first extruder preset. The separate Mix slots card
+                            // (PrepareMixSlotsSection) is now a "Mixes" subsection inside
+                            // PrintSetupSection so both live in ONE card.
+                            // fix35: Smart Paint moved to the 3D-viewer overlay (top-right icon).
+                            // Single-colour Smart Paint entry previously here is gone.
+                            Text("Slice settings · Overrides are saved across projects",
+                                style = MaterialTheme.typography.labelMedium)
+                            ConfigCard(
+                                prepareConfig.getOrNull() ?: config, viewModel::updateConfig,
+                                settingsError = prepareConfig.exceptionOrNull()?.message,
                                 bedSizeX = activeMachineConfig.bedSizeX,
                                 bedSizeY = activeMachineConfig.bedSizeY,
                                 maxPrintHeight = activeMachineConfig.maxPrintHeight,
-                                copyCount = copyCount,
-                                onSetCopyCount = viewModel::setCopyCount,
-                                copyBedWarning = copyBedWarning,
-                                rotation = modelRotation,
-                                onRotationChange = { viewModel.setModelRotation(it) },
-                                loadTimeSize = modelInfo?.let { Triple(it.sizeX, it.sizeY, it.sizeZ) },
-                                // B132c follow-up: hide whole-model Copies in
-                                // multi-object mode — per-object Copy lives in the
-                                // selection Edit panel instead.
-                                multiObjectMode = hasMultipleDistinctObjects,
+                                slicingOverrides = slicingOverrides,
+                                onOverridesChange = { viewModel.saveSlicingOverrides(it) },
+                                plateType = plateType,
+                                onPlateTypeChange = { viewModel.setPlateType(it) },
+                                bedTemp = config.bedTemp,
+                                onBedTempChange = { viewModel.setBedTemp(it) },
+                                sourceConfig = sourceConfig,
+                                filamentCount = canonicalFilamentList?.size
+                                    ?: threeMfInfo?.detectedColors?.size?.takeIf { it > 0 },
+                                extruderPresets = extruderPresets,
+                                colorMapping = colorMapping,
+                                adaptiveLayerHeight = adaptiveLayerHeight,
+                                adaptiveLayerHeightRange = adaptiveLayerHeightRange,
+                                onAdaptiveLayerHeightChange = viewModel::setAdaptiveLayerHeight,
+                                nozzleDescription = if (effectiveSliceTarget == SlicerTarget.SnapmakerU1) {
+                                    (activePrinter?.u1Nozzles ?: com.u1.slicer.data.U1NozzleConfiguration()).diametersMm
+                                        .distinct().joinToString(" / ") { "$it mm" }
+                                } else null,
                             )
                         }
-                        // Phase 2 §4 Step 7 / Task 3 UX consolidation: the single-colour
-                        // Filament card (SingleColorFilamentRow) has been merged into
-                        // PrintSetupSection above — that composable already handles the
-                        // STL/single-filament case by synthesising a fallback from the
-                        // first extruder preset. The separate Mix slots card
-                        // (PrepareMixSlotsSection) is now a "Mixes" subsection inside
-                        // PrintSetupSection so both live in ONE card.
-                        // fix35: Smart Paint moved to the 3D-viewer overlay (top-right icon).
-                        // Single-colour Smart Paint entry previously here is gone.
-                        ConfigCard(
-                            prepareConfig.getOrNull() ?: config, viewModel::updateConfig,
-                            settingsError = prepareConfig.exceptionOrNull()?.message,
-                            bedSizeX = activeMachineConfig.bedSizeX,
-                            bedSizeY = activeMachineConfig.bedSizeY,
-                            maxPrintHeight = activeMachineConfig.maxPrintHeight,
-                            slicingOverrides = slicingOverrides,
-                            onOverridesChange = { viewModel.saveSlicingOverrides(it) },
-                            plateType = plateType,
-                            onPlateTypeChange = { viewModel.setPlateType(it) },
-                            bedTemp = config.bedTemp,
-                            onBedTempChange = { viewModel.setBedTemp(it) },
-                            sourceConfig = sourceConfig,
-                            filamentCount = canonicalFilamentList?.size
-                                ?: threeMfInfo?.detectedColors?.size?.takeIf { it > 0 },
-                            extruderPresets = extruderPresets,
-                            colorMapping = colorMapping,
-                            adaptiveLayerHeight = adaptiveLayerHeight,
-                            adaptiveLayerHeightRange = adaptiveLayerHeightRange,
-                            onAdaptiveLayerHeightChange = viewModel::setAdaptiveLayerHeight,
-                            nozzleDescription = if (effectiveSliceTarget == SlicerTarget.SnapmakerU1) {
-                                (activePrinter?.u1Nozzles ?: com.u1.slicer.data.U1NozzleConfiguration()).diametersMm
-                                    .distinct().joinToString(" / ") { "$it mm" }
-                            } else null,
-                        )
                     }
                 }
             }
@@ -2662,13 +2709,14 @@ fun PrepareScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("Preview Embedded G-code", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         }
+                    } else if (!machine.available) {
+                        Button(onClick = onNavigateSettings, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                            Text("Choose machine profile")
+                        }
                     } else SliceButton(
-                        enabled = com.u1.slicer.slice.isLocalSliceAvailable(activePrinter),
-                        label = if (com.u1.slicer.slice.isLocalSliceAvailable(activePrinter)) {
-                            "Slice Model"
-                        } else {
-                            "Select a machine profile"
-                        },
+                        enabled = state is SlicerViewModel.SlicerState.ModelLoaded ||
+                            state is SlicerViewModel.SlicerState.SliceComplete,
+                        label = "Slice Model",
                         onClick = {
                         val viewer = captureViewer
                         if (viewer != null) {
@@ -2692,7 +2740,7 @@ fun PrepareScreen(
 }
 
 // =============================================================================
-// Prepare Empty State — dimmed bed background with + button overlay
+// Prepare Empty State
 // =============================================================================
 @Composable
 fun PrepareEmptyState(onPickFile: () -> Unit, onBrowseMakerWorld: () -> Unit = {}) {
@@ -2701,67 +2749,22 @@ fun PrepareEmptyState(onPickFile: () -> Unit, onBrowseMakerWorld: () -> Unit = {
     if (showMakerWorldInfo) {
         MakerWorldModeDialog(onDismiss = { showMakerWorldInfo = false })
     }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(300.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center
-    ) {
-        // Decorative grid lines to suggest build plate
-        androidx.compose.foundation.Canvas(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            val gridColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.04f)
-            val step = 30.dp.toPx()
-            var x = 0f
-            while (x < size.width) {
-                drawLine(gridColor, androidx.compose.ui.geometry.Offset(x, 0f),
-                    androidx.compose.ui.geometry.Offset(x, size.height))
-                x += step
-            }
-            var y = 0f
-            while (y < size.height) {
-                drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y),
-                    androidx.compose.ui.geometry.Offset(size.width, y))
-                y += step
-            }
-        }
-
-        // Semi-transparent overlay
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f))
-        )
-
-        // Content overlay
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
         Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FloatingActionButton(
-                onClick = onPickFile,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White,
-                modifier = Modifier.size(64.dp)
-            ) {
-                Icon(Icons.Default.Add, "Load model", modifier = Modifier.size(32.dp))
+            Text("Start a plate", style = MaterialTheme.typography.titleLarge)
+            Text("STL, 3MF, OBJ or STEP", style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = onPickFile, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Icon(Icons.Default.Add, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Open model")
             }
-            Text(
-                "Load a 3D Model",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                "Supports STL, 3MF, OBJ, STEP",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
+            Text("Open files without a printer connection.", style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+            OutlinedButton(
                 onClick = {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://makerworld.com/en")).apply {
                         addCategory(Intent.CATEGORY_BROWSABLE)
@@ -4884,7 +4887,7 @@ fun InlineModelPreview(
     ) {
         Box(modifier = Modifier
             .fillMaxWidth()
-            .height(if (placementEnabled) 340.dp else 300.dp)
+            .fillMaxHeight()
         ) {
             if (!previewTooLarge) {
                 androidx.compose.ui.viewinterop.AndroidView(
@@ -4992,22 +4995,13 @@ fun InlineModelPreview(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onSmartPaint != null) {
-                    // fix35: Smart Paint entry. Top-right icon overlaid on the 3D viewer in
-                    // place of the previous inline buttons. The 🪄 emoji icon doubles as a
-                    // visual cue that this is the "Smart Paint" affordance. Re-edit mode keeps
-                    // the same icon to avoid teaching the user two glyphs.
-                    androidx.compose.material3.FilledIconButton(
+                    FilledTonalButton(
                         onClick = onSmartPaint,
-                        colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier.padding(end = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.widthIn(max = 144.dp),
                     ) {
-                        Text(
-                            "🪄",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Text(if (isReeditSmartPaint) "Edit painting" else "Smart Paint",
+                            style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 // F66 — consolidated overflow menu: Model info + bed-wide
