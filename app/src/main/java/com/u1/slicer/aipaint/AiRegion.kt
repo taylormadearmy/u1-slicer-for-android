@@ -48,6 +48,7 @@ data class AiPaintResultState(
     val highlightComponentId: Int? = null,
     // True when the undo stack has at least one snapshot to restore. Enables the Undo button.
     val canUndo: Boolean = false,
+    val hasUnsavedChanges: Boolean = false,
 
     /** Optional AI-naming side state — drives the failure chip. */
     val aiNamingFailed: Boolean = false,
@@ -63,9 +64,7 @@ data class AiPaintResultState(
 
     /** fix38: cached alternate view (typically topology) the user can switch to. Null when no
      *  alternate is available for this model (e.g. cascade fired Branch E or F directly, so
-     *  there's nothing to toggle to). Switching swaps tree/source/triangleSegments with
-     *  alternate*; user edits (triangleRegions / customSelections / undo stack) are reset on
-     *  switch — the alternate is a fresh start, not a layered overlay. */
+     *  there's nothing to toggle to). Custom selections replay over either tree. */
     val alternateTree: List<AiRegionNode>? = null,
     val alternateSource: SegmentationSource? = null,
     val alternateTriangleSegments: IntArray? = null,

@@ -43,7 +43,7 @@ object Routes {
 fun U1NavGraph(
     navController: NavHostController,
     viewModel: SlicerViewModel,
-    @Suppress("UNUSED_PARAMETER") printerViewModel: PrinterViewModel,
+    printerViewModel: PrinterViewModel,
     @Suppress("UNUSED_PARAMETER") onPickFile: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSaveGcode: () -> Unit,
     prepareContent: @Composable () -> Unit,
@@ -256,6 +256,9 @@ fun U1NavGraph(
             // axolotl-sized model (880k tris taking 5-8s to write) doesn't hang the
             // main thread and trigger Android's ANR dialog.
             val finalizeScope = rememberCoroutineScope()
+            val printer by printerViewModel.activePrinter.collectAsState()
+            var applying by remember { mutableStateOf(false) }
+            var applyFailed by remember { mutableStateOf(false) }
             val projectMixes by viewModel.mixedFilamentManager.projectMixes.collectAsState()
             val libraryMixes by viewModel.mixedFilamentManager.libraryMixes.collectAsState()
             // Task 7: OpenPrintTag filament library state for the slot colour dialog's Library tab.
@@ -317,17 +320,27 @@ fun U1NavGraph(
                 libraryMixes = if (mixesAvailable) libraryMixes else emptyList(),
                 numPhysical = numPhysical,
                 canonicalCount = canonicalCount,
+                printerName = printer?.nickname ?: "Active printer",
+                applying = applying,
+                applyFailed = applyFailed,
+                onDismissApplyError = { applyFailed = false },
                 onUsePainting = {
+                    if (applying) return@AiPaintResultScreen
+                    applying = true
                     finalizeScope.launch {
-                        val finalPath = aiVm.finalizePainting()
-                        if (finalPath != null) {
-                            // F88 follow-up: pass the original model name captured at pipeline
-                            // launch so currentModelName stays "MyModel.3mf" instead of the
-                            // cache file's auto-generated "ai_paint_<ts>.3mf" name.
+                        try {
+                            val finalPath = checkNotNull(aiVm.finalizePainting())
                             val originalDisplayName = (uiState as? com.u1.slicer.aipaint.AiPaintUiState.Result)
                                 ?.state?.sourceDisplayName
                             viewModel.loadModelFromFile(java.io.File(finalPath), preserveDisplayName = originalDisplayName)
                             navController.popBackStack(Routes.PREPARE, inclusive = false)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            android.util.Log.e("AiPaint", "Could not apply painting", error)
+                            applyFailed = true
+                        } finally {
+                            applying = false
                         }
                     }
                 },

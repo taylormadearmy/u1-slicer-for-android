@@ -37,7 +37,7 @@ fun AiPaintTreeRow(
     node: AiRegionNode,
     depth: Int,
     onToggleExpand: () -> Unit,
-    onTapSwatch: () -> Unit,
+    onTapSwatch: (Int) -> Unit,
     onPickSlot: (slot: Int) -> Unit,
     onSelectRow: () -> Unit,
     slotPalette: List<Color>,
@@ -106,7 +106,7 @@ fun AiPaintTreeRow(
                 },
                 weights = mix?.weights ?: emptyList(),
                 size = 32.dp,
-                modifier = Modifier.clickable { onTapSwatch() },
+                modifier = Modifier.clickable(onClickLabel = "Select paint from ${node.region.label}") { onTapSwatch(primarySlot) },
             )
         } else {
             // Parent with mixed children → corner-stripe (no single percentage); plain physical
@@ -118,7 +118,7 @@ fun AiPaintTreeRow(
                 secondary = secondary,
                 size = 32.dp,
                 secondaryFraction = null,
-                modifier = Modifier.clickable { onTapSwatch() },
+                modifier = Modifier.clickable(onClickLabel = "Select paint from ${node.region.label}") { onTapSwatch(primarySlot) },
             )
         }
         Spacer(Modifier.width(10.dp))
@@ -126,7 +126,11 @@ fun AiPaintTreeRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(node.region.label, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "${"%.0f".format(node.region.coverageFraction * 100)}%",
+                when {
+                    !node.isLeaf -> "All ${node.leafCount()} regions"
+                    node.nodeSource == com.u1.slicer.aipaint.SegmentationSource.BRUSH -> "Manual paint"
+                    else -> "${"%.0f".format(node.region.coverageFraction * 100)}% of model"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -147,7 +151,7 @@ fun AiPaintTreeRow(
                     Modifier
                         .size(if (isActive) 24.dp else 20.dp)
                         .background(color, MaterialTheme.shapes.small)
-                        .clickable { onPickSlot(slot) },
+                        .clickable(onClickLabel = "Assign ${node.region.label} to slot ${slot + 1}") { onPickSlot(slot) },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isActive) {
@@ -164,6 +168,7 @@ fun AiPaintTreeRow(
                 val mColours = mix.components.map { physicalColours.getOrNull(it - 1) ?: Color.Gray }
                 Box(
                     Modifier.size(if (isActive) 24.dp else 20.dp).combinedClickable(
+                        onClickLabel = "Assign ${node.region.label} to mix ${idx + 1}",
                         onClick = { onPickSlot(slot) },
                         onLongClick = { activeMixes.getOrNull(idx)?.let { onEditMix(it) } },
                     ),

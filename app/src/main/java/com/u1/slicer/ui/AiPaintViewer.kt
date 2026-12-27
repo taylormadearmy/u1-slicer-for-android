@@ -384,25 +384,13 @@ internal fun ViewerToolbar(
     }
 }
 
-/**
- * fix41 SlotPaletteRow — "Extruders →" row below the viewer. Always visible. Tap behaviour
- * is mode-aware (driven by the parent via [onTapSlot], which receives the slot id):
- *   • Select (default) → physical chip opens the colour editor; mix chip opens the mix editor.
- *   • Paint / Lasso    → tapping a chip sets the active paint slot (physical or mix).
- *
- * Phase B: after the physical swatches it renders one two-tone swatch per active mix (slot id
- * = numPhysical + index) and a trailing "+" that creates a new mix. Horizontally scrollable so
- * any number of mixes fits without squeezing the row.
- */
+/** Swatches always select paint. Printer preset editing has its own action. */
 @Composable
 internal fun SlotPaletteRow(
     physicalColours: List<Color>,
     mixes: List<MixedFilamentRow>,
     numPhysical: Int,
-    paintMode: Boolean,
-    lassoMode: Boolean,
     activeSlot: Int,
-    hasLassoSelection: Boolean,
     onTapSlot: (Int) -> Unit,
     onCreateMix: (() -> Unit)?,
 ) {
@@ -415,50 +403,36 @@ internal fun SlotPaletteRow(
             .horizontalScroll(rememberScrollState()),
     ) {
         Text(
-            when {
-                lassoMode && hasLassoSelection -> "Apply to →"
-                paintMode || lassoMode -> "Active →"
-                else -> "Extruders →"
-            },
+            "Paint",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         // Physical slot swatches.
         physicalColours.take(numPhysical).forEachIndexed { idx, color ->
-            val isActive = (paintMode || lassoMode) && idx == activeSlot && !hasLassoSelection
+            val isActive = idx == activeSlot
             Box(
                 Modifier
                     .size(if (isActive) 44.dp else 40.dp)
                     .background(color, MaterialTheme.shapes.small)
-                    .clickable { onTapSlot(idx) },
+                    .clickable(onClickLabel = "Select Slot ${idx + 1}") { onTapSlot(idx) },
                 contentAlignment = Alignment.Center,
             ) {
                 val tickColor = tickContrastColor(color)
-                when {
-                    isActive -> Text("✓", color = tickColor, style = MaterialTheme.typography.labelLarge)
-                    !paintMode && !lassoMode ->
-                        Text("✎", color = tickColor, style = MaterialTheme.typography.labelMedium)
-                    else -> {}
-                }
+                if (isActive) Text("\u2713", color = tickColor, style = MaterialTheme.typography.labelLarge)
             }
         }
         // Mix swatches (N-segment). Slot id = numPhysical + index.
         mixes.forEachIndexed { idx, mix ->
             val slot = numPhysical + idx
-            val isActive = (paintMode || lassoMode) && slot == activeSlot && !hasLassoSelection
+            val isActive = slot == activeSlot
             val mixColours = mix.components.map { physicalColours.getOrNull(it - 1) ?: Color.Gray }
             Box(
-                Modifier.size(if (isActive) 44.dp else 40.dp).clickable { onTapSlot(slot) },
+                Modifier.size(if (isActive) 44.dp else 40.dp).clickable(onClickLabel = "Select Mix ${idx + 1}") { onTapSlot(slot) },
                 contentAlignment = Alignment.Center,
             ) {
                 MixedSlotSwatch(colours = mixColours, weights = mix.weights, size = if (isActive) 44.dp else 40.dp)
                 val tickColor = tickContrastColor(mixColours.firstOrNull() ?: Color.Gray)
-                when {
-                    isActive -> Text("✓", color = tickColor, style = MaterialTheme.typography.labelLarge)
-                    !paintMode && !lassoMode ->
-                        Text("✎", color = tickColor, style = MaterialTheme.typography.labelMedium)
-                    else -> {}
-                }
+                if (isActive) Text("\u2713", color = tickColor, style = MaterialTheme.typography.labelLarge)
             }
         }
         onCreateMix?.let { onCreateMix ->

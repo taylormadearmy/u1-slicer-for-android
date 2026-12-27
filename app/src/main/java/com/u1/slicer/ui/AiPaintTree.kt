@@ -56,9 +56,7 @@ fun AiPaintTree(
                 node = node.copy(expanded = expanded[node.region.id] ?: true),
                 depth = depth,
                 onToggleExpand = { expanded[node.region.id] = !(expanded[node.region.id] ?: true) },
-                // fix38.4: pass the node's SLOT (0..3) — tapping the row's swatch edits the
-                // extruder colour for that slot, not the region.
-                onTapSwatch = { onTapSwatch(node.region.slot) },
+                onTapSwatch = onTapSwatch,
                 onPickSlot = { slot -> onPickSlot(path, slot) },
                 onSelectRow = { onSelectNode(node.region.id) },
                 selected = selectedNodeId == node.region.id,

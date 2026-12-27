@@ -94,29 +94,13 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
     private val HEX_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
     private fun isValidHex(s: String): Boolean = HEX_REGEX.matches(s)
 
-    private val undoStack = ArrayDeque<ByteArray>()
-    private fun pushUndo(snapshot: ByteArray) {
-        undoStack.addLast(snapshot.copyOf())
-        while (undoStack.size > 50) undoStack.removeFirst()
-    }
+    private val history = PaintHistory()
 
-    fun beginUndoCheckpoint() {
-        val current = _uiState.value as? AiPaintUiState.Result ?: return
-        pushUndo(current.state.triangleRegions)
-        if (!current.state.canUndo) {
-            _uiState.value = AiPaintUiState.Result(current.state.copy(canUndo = true))
-        }
-    }
+    fun beginUndoCheckpoint() = history.beginStroke()
 
     fun undo() {
-        val current = _uiState.value as? AiPaintUiState.Result ?: return
-        val state = current.state
-        val prev = undoStack.removeLastOrNull() ?: return
-        if (prev.size != state.triangleRegions.size) return
-        _uiState.value = AiPaintUiState.Result(state.copy(
-            triangleRegions = prev,
-            canUndo = undoStack.isNotEmpty(),
-        ))
+        val state = (_uiState.value as? AiPaintUiState.Result)?.state ?: return
+        history.undo(state)?.let { _uiState.value = AiPaintUiState.Result(it) }
     }
 
     fun runPipeline(
@@ -125,6 +109,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
         printerColours: List<String>? = null,
         sourceDisplayName: String = "",
     ) {
+        history.clear()
         lastPrinterColours = printerColours
         runPipelineInternal(sourceModelPath, native, printerColours, sourceDisplayName)
     }
@@ -511,17 +496,16 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
         val newTriRegions = state.triangleRegions.copyOf()
         val slot = toSlot.toByte()
         for (t in triangleIndices) if (t in newTriRegions.indices) newTriRegions[t] = slot
-        val nextId = (state.customSelections.maxOfOrNull { it.id } ?: -1) + 1
+        val nextId = CustomSelections.GROUP_ID + 1 + state.customSelections.size
         val newSelections = state.customSelections + CustomSelection(
             id = nextId,
             slot = toSlot,
             triangleIds = triangleIndices.toIntArray(),
         )
-        _uiState.value = AiPaintUiState.Result(state.copy(
+        _uiState.value = AiPaintUiState.Result(history.record(state, state.copy(
             triangleRegions = newTriRegions,
             customSelections = newSelections,
-            canUndo = true,
-        ))
+        ), stroke = true))
     }
 
     fun commitSelection(triangleIndices: List<Int>, toSlot: Int) = paintTriangles(triangleIndices, toSlot)
@@ -531,14 +515,18 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
         val current = _uiState.value as? AiPaintUiState.Result ?: return
         val state = current.state
         if (newSlot !in 0 until slotCeiling()) return
-        pushUndo(state.triangleRegions)
+        state.reassignCustomSelection(segmentId, newSlot)?.let {
+            if (it === state) return
+            _uiState.value = AiPaintUiState.Result(history.record(state, it))
+            return
+        }
         val newTriRegions = state.triangleRegions.copyOf()
         val newTree = state.tree.map { root -> reassignSlot(root, segmentId, newSlot, newTriRegions) }
-        _uiState.value = AiPaintUiState.Result(state.copy(
+        if (newTriRegions.contentEquals(state.triangleRegions)) return
+        _uiState.value = AiPaintUiState.Result(history.record(state, state.copy(
             tree = newTree,
             triangleRegions = newTriRegions,
-            canUndo = true,
-        ))
+        )))
     }
 
     /** Cascade-reassign: reassign EVERY cascade-tree leaf under the node addressed by [pathIds]
@@ -549,14 +537,13 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
         val current = _uiState.value as? AiPaintUiState.Result ?: return
         val state = current.state
         if (newSlot !in 0 until slotCeiling()) return
-        pushUndo(state.triangleRegions)
         val newTriRegions = state.triangleRegions.copyOf()
         val newTree = state.tree.map { root -> reassignSubtree(root, pathIds, newSlot, newTriRegions) }
-        _uiState.value = AiPaintUiState.Result(state.copy(
+        if (newTriRegions.contentEquals(state.triangleRegions)) return
+        _uiState.value = AiPaintUiState.Result(history.record(state, state.copy(
             tree = newTree,
             triangleRegions = newTriRegions,
-            canUndo = true,
-        ))
+        )))
     }
 
     /** Reassign a single node by its region.id to a slot, including all its leaf triangles. */
@@ -647,7 +634,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
                 mixDisplayColours = mixDisplayColoursProvider(),
             )
         }
-        _uiState.value = AiPaintUiState.Result(state.copy(paintedModelPath = outFile.absolutePath))
+        _uiState.value = AiPaintUiState.Result(history.applied(state, outFile.absolutePath))
         return outFile.absolutePath
     }
 
@@ -657,40 +644,15 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
         runPipeline(sourceModelPath, native, lastPrinterColours, sourceDisplayName = prevDisplayName)
     }
 
-    /** fix38: swap the active tree with the stored alternate (typically topology). User edits
-     *  (triangleRegions overrides + customSelections + undo stack) are reset on switch — the
-     *  alternate is a fresh start with the cascade-derived slot defaults, not a paint overlay
-     *  carried across views. */
     fun switchToAlternate() {
-        val current = _uiState.value as? AiPaintUiState.Result ?: return
-        val state = current.state
-        Log.i("AiPaint", "switchToAlternate: from ${state.source.name} → ${state.alternateSource?.name}")
-        val altTree = state.alternateTree ?: return
-        val altSource = state.alternateSource ?: return
-        val altSegments = state.alternateTriangleSegments ?: return
-
-        val triCount = state.trianglePositions.size / 9
-        val newTriRegions = buildSwitchedTriangleRegions(altTree, state.customSelections, triCount)
-
-        _uiState.value = AiPaintUiState.Result(
-            state.copy(
-                tree = altTree,
-                source = altSource,
-                triangleSegments = altSegments,
-                triangleRegions = newTriRegions,
-                // Swap the alternate pointer to the previous active view so the user can flip
-                // back and forth.
-                alternateTree = state.tree,
-                alternateSource = state.source,
-                alternateTriangleSegments = state.triangleSegments,
-                // fix43: keep customSelections + canUndo so manual edits + undo history
-                // travel with the user across tab switches.
-                highlightComponentId = null,
-            )
-        )
+        val state = (_uiState.value as? AiPaintUiState.Result)?.state ?: return
+        _uiState.value = AiPaintUiState.Result(state.switchedView())
     }
 
-    fun reset() { _uiState.value = AiPaintUiState.Idle }
+    fun reset() {
+        history.clear()
+        _uiState.value = AiPaintUiState.Idle
+    }
 }
 
 /**

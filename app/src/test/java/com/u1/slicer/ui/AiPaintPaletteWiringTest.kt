@@ -1,6 +1,7 @@
 package com.u1.slicer.ui
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiPaintPaletteWiringTest {
@@ -19,5 +20,23 @@ class AiPaintPaletteWiringTest {
     }
     @Test fun paletteUsesMixColours() {
         assert(src.contains("naiveBlendHex") || src.contains("activeOrder"))
+    }
+
+    @Test fun backAndRerunUseTheSameUnsavedEditGuard() {
+        assertTrue(src.contains("BackHandler { request(PaintAction.LEAVE) }"))
+        assertTrue(src.contains("IconButton(onClick = { request(PaintAction.LEAVE) })"))
+        assertTrue(src.contains("request(PaintAction.RERUN)"))
+        assertTrue(src.contains("hasUnsavedChanges == true) pending = action"))
+        assertTrue(src.contains("onDismissRequest = { pending = null }"))
+        assertFalse(src.contains("onClick = onRedo"))
+        assertFalse(src.contains("onClick = onBack"))
+    }
+
+    @Test fun selectingPaintDoesNotOpenThePrinterEditor() {
+        assertTrue(src.contains("onTapSlot = { paintActiveRegion = it }"))
+        assertTrue(src.contains("onTapSwatch = { paintActiveRegion = it }"))
+        assertTrue(src.contains("editSlotColour = paintActiveRegion"))
+        assertTrue(src.contains("Edit printer slot"))
+        assertTrue(src.contains("future projects"))
     }
 }

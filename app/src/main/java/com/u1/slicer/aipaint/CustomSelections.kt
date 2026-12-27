@@ -15,6 +15,9 @@ data class CustomSelection(
 }
 
 object CustomSelections {
+    // Cascade nodes use small positive and negative IDs, including -1 for Model.
+    const val GROUP_ID = Int.MIN_VALUE
+
     /**
      * Build the root-level "Custom selections" tree node from the user's accumulated brush
      * strokes. Returns null when there are no strokes so the tree doesn't show an empty group.
@@ -37,7 +40,7 @@ object CustomSelections {
         val totalTris = selections.sumOf { it.triangleIds.size }
         return AiRegionNode(
             region = AiRegion(
-                id = -1,
+                id = GROUP_ID,
                 label = "Custom selections",
                 suggestedColour = "#888888",
                 slot = children.firstOrNull()?.region?.slot ?: 0,

@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Refresh
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.dp
 import com.u1.slicer.aipaint.*
 import com.u1.slicer.machine.MachineFamily
 
+private enum class PaintAction { LEAVE, RERUN }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiPaintResultScreen(
@@ -23,7 +25,11 @@ fun AiPaintResultScreen(
     bedSizeYmm: Float,
     bedStlAsset: String?,
     machineFamily: MachineFamily,
-    onUsePainting: (paintedPath: String) -> Unit,
+    printerName: String,
+    applying: Boolean,
+    applyFailed: Boolean,
+    onDismissApplyError: () -> Unit,
+    onUsePainting: () -> Unit,
     onRedo: () -> Unit,
     onBack: () -> Unit,
     onNavigateSettings: () -> Unit = {},
@@ -53,9 +59,45 @@ fun AiPaintResultScreen(
     onEditMix: (com.u1.slicer.data.MixedFilamentRow) -> Unit = {},
 ) {
     val mixesAvailable = numPhysical == com.u1.slicer.aipaint.SegmentationCascade.TARGET_SLOTS
-    // Which slot the HSV colour picker is open for (or null when closed). Driven by tapping the
-    // leading swatch on a RegionRow — applies the new hex to the slot's canonical region so the
-    // 3D viewer palette updates too.
+    var pending by remember { mutableStateOf<PaintAction?>(null) }
+    fun perform(action: PaintAction) {
+        pending = null
+        when (action) {
+            PaintAction.LEAVE -> onBack()
+            PaintAction.RERUN -> onRedo()
+        }
+    }
+    fun request(action: PaintAction) {
+        if (applying) return
+        if ((uiState as? AiPaintUiState.Result)?.state?.hasUnsavedChanges == true) pending = action
+        else perform(action)
+    }
+    BackHandler { request(PaintAction.LEAVE) }
+    pending?.let { action ->
+        val rerun = action == PaintAction.RERUN
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(if (rerun) "Run Smart Paint again?" else "Discard painting?") },
+            text = {
+                Text(if (rerun) "Running again replaces region assignments, brush strokes and lasso selections and clears Undo."
+                    else "You will lose unapplied region assignments, brush strokes and lasso selections.")
+            },
+            confirmButton = {
+                TextButton(onClick = { perform(action) }) {
+                    Text(if (rerun) "Discard and run again" else "Discard painting")
+                }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Keep editing") } },
+        )
+    }
+    if (applying || applyFailed) {
+        AlertDialog(
+            onDismissRequest = { if (!applying) onDismissApplyError() },
+            title = { Text(if (applying) "Applying painting..." else "Could not apply painting") },
+            text = { if (applying) LinearProgressIndicator() else Text("Your edits are still here. Try applying again.") },
+            confirmButton = { if (!applying) TextButton(onClick = onDismissApplyError) { Text("Keep editing") } },
+        )
+    }
     var editSlotColour by remember { mutableStateOf<Int?>(null) }
     var paintMode by remember { mutableStateOf(false) }
     var lassoMode by remember { mutableStateOf(false) }
@@ -72,10 +114,15 @@ fun AiPaintResultScreen(
             TopAppBar(
                 title = { Text("Smart Paint") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { request(PaintAction.LEAVE) }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                     }
-                }
+                },
+                actions = {
+                    if (uiState is AiPaintUiState.Result) {
+                        TextButton(onClick = { request(PaintAction.RERUN) }) { Text("Run again") }
+                    }
+                },
             )
         }
     ) { padding ->
@@ -97,7 +144,7 @@ fun AiPaintResultScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(24.dp)) {
                             Text("Something went wrong", style = MaterialTheme.typography.titleMedium)
                             Text(uiState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                            Button(onClick = onRedo) { Text("Try again") }
+                            Button(onClick = { request(PaintAction.RERUN) }) { Text("Try again") }
                             if (uiState.message.contains("Settings", ignoreCase = true)) {
                                 TextButton(onClick = onNavigateSettings) { Text("Open Settings") }
                             }
@@ -143,6 +190,9 @@ fun AiPaintResultScreen(
                         if (mixesAvailable) {
                             com.u1.slicer.data.MixSlotOrdering.activeOrder(projectMixes, libraryMixes, numPhysical)
                         } else emptyList()
+                    }
+                    LaunchedEffect(numPhysical, activeMixes.size) {
+                        if (paintActiveRegion !in 0 until numPhysical + activeMixes.size) paintActiveRegion = 0
                     }
                     val slotPalette: List<Color> = remember(filamentColours, activeMixes, numPhysical) {
                         val physical = (0 until numPhysical).map { slot ->
@@ -297,8 +347,9 @@ fun AiPaintResultScreen(
                     // inline per-row chips.
                     if (highlightedNode != null) {
                         HighlightSlotPicker(
-                            label = highlightedNode.region.label,
-                            currentSlot = highlightedNode.region.slot,
+                            label = if (highlightedNode.isLeaf) highlightedNode.region.label
+                                else "${highlightedNode.region.label} (all ${highlightedNode.leafCount()} regions)",
+                            currentSlot = if (highlightedNode.isLeaf) highlightedNode.region.slot else -1,
                             physicalColours = slotPalette.take(numPhysical),
                             numPhysical = numPhysical,
                             mixes = activeMixes,
@@ -392,47 +443,30 @@ fun AiPaintResultScreen(
                         )
                     }
 
-                    // "Extruders →" palette row. Tap behaviour depends on the toolbar mode
-                    // armed via ViewerToolbar:
-                    //   • Select (default) → physical chip opens the colour editor; mix chip
-                    //                        opens the mix editor.
-                    //   • Paint / Lasso    → tapping a chip sets the active paint slot (tick).
-                    // A trailing "+" creates a new mix.
+                    val selectedMix = activeMixes.getOrNull(paintActiveRegion - numPhysical)
+                    val slotName = if (selectedMix == null) "Slot ${paintActiveRegion + 1}"
+                        else "Mix ${paintActiveRegion - numPhysical + 1}"
+                    val tool = when {
+                        paintMode -> "Brush"
+                        lassoMode -> "Lasso"
+                        else -> "Select"
+                    }
                     SlotPaletteRow(
                         physicalColours = slotPalette.take(numPhysical),
                         mixes = activeMixes,
                         numPhysical = numPhysical,
-                        paintMode = paintMode,
-                        lassoMode = lassoMode,
                         activeSlot = paintActiveRegion,
-                        hasLassoSelection = false,
-                        onTapSlot = { slot ->
-                            when {
-                                paintMode || lassoMode -> paintActiveRegion = slot
-                                slot >= numPhysical ->
-                                    activeMixes.getOrNull(slot - numPhysical)?.let { onEditMix(it) }
-                                else -> editSlotColour = slot
-                            }
-                        },
+                        onTapSlot = { paintActiveRegion = it },
                         onCreateMix = onCreateMix,
                     )
 
                     val treeWithCustom = result.tree + listOfNotNull(
                         com.u1.slicer.aipaint.CustomSelections.buildGroup(result.customSelections)
                     )
-                    val mixBase = maxOf(numPhysical, canonicalCount)
                     AiPaintTree(
                         tree = treeWithCustom,
                         slotPalette = slotPalette,
-                        onTapSwatch = { nodeSlot ->
-                            // Tapping a mix-leaf's leading swatch opens the mix editor (#4/#5);
-                            // a physical slot opens the colour picker as before.
-                            if (nodeSlot >= mixBase) {
-                                activeMixes.getOrNull(nodeSlot - mixBase)?.let { onEditMix(it) }
-                            } else {
-                                editSlotColour = nodeSlot
-                            }
-                        },
+                        onTapSwatch = { paintActiveRegion = it },
                         onPickSlot = { path, slot ->
                             // fix35.2: tapping a slot chip on a row also highlights that row
                             // (so the model lights up the affected triangles in yellow). Reassign
@@ -460,18 +494,20 @@ fun AiPaintResultScreen(
                         onEditMix = onEditMix,
                     )
 
-                    if (!paintMode) {
-                        Text(
-                            "Tip: tap a part of the 3D model to move it to a different region.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val hint = when {
+                            paintMode -> "Drag to paint."
+                            lassoMode -> "Draw a loop to paint inside it."
+                            else -> "Assign a slot on the right. Groups change all child regions."
+                        }
+                        Text("$tool - $slotName. $hint", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                        if (selectedMix != null) {
+                            TextButton(onClick = { onEditMix(selectedMix) }) { Text("Edit mix") }
+                        } else if (paintActiveRegion in 0 until numPhysical) {
+                            TextButton(onClick = { editSlotColour = paintActiveRegion }) { Text("Edit printer slot") }
+                        }
                     }
 
-                    // fix37: compact button row. Undo + Re-run as icon-only buttons (saves
-                    // horizontal space and is visually consistent), the primary action takes
-                    // the remaining width so its label never wraps on narrow phones.
                     Row(
                         Modifier.fillMaxWidth().padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -483,21 +519,14 @@ fun AiPaintResultScreen(
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                             modifier = Modifier.size(width = 48.dp, height = 40.dp),
                         ) {
-                            Text("↶", style = MaterialTheme.typography.titleMedium)
-                        }
-                        OutlinedButton(
-                            onClick = onRedo,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                            modifier = Modifier.size(width = 48.dp, height = 40.dp),
-                        ) {
-                            Icon(Icons.Default.Refresh, "Re-run AI",
-                                modifier = Modifier.size(20.dp))
+                            Text("Undo")
                         }
                         Button(
-                            onClick = { onUsePainting(result.paintedModelPath) },
+                            onClick = onUsePainting,
+                            enabled = !applying,
                             modifier = Modifier.weight(1f).height(40.dp),
                         ) {
-                            Text("Use this painting →")
+                            Text("Apply painting")
                         }
                     }
                 }
@@ -524,6 +553,7 @@ fun AiPaintResultScreen(
                 ?: "#888888"
             FilamentColorEditDialog(
                 initialHex = initialHex,
+                title = "$printerName - Slot ${slot + 1}\nChanges also apply to future projects.",
                 onSave = { hex ->
                     onSetSlotColor(slot, hex)
                     editSlotColour = null

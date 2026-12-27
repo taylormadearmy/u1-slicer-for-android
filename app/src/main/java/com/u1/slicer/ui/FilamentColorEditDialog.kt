@@ -39,6 +39,7 @@ fun FilamentColorEditDialog(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
     onReset: (() -> Unit)? = null,
+    title: String = "Filament colour",
     libraryContent: (@Composable () -> Unit)? = null,
 ) {
     val initialHsv = remember(initialHex) { hexToHsv(initialHex) }
@@ -59,7 +60,7 @@ fun FilamentColorEditDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "Filament colour",
+                    title,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
