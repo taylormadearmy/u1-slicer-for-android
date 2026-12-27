@@ -1,5 +1,6 @@
 package com.u1.slicer
 
+import com.u1.slicer.data.SparseInfill
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
@@ -3446,7 +3447,7 @@ fun QuickStat(label: String, value: String, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InfillPatternDropdown(selected: String, onSelect: (String) -> Unit) {
-    val patterns = listOf("gyroid", "grid", "honeycomb", "line", "rectilinear", "triangles", "cubic")
+    val patterns = SparseInfill.choices
     var expanded by remember { mutableStateOf(false) }
 
     ExposedDropdownMenuBox(
@@ -3454,7 +3455,7 @@ fun InfillPatternDropdown(selected: String, onSelect: (String) -> Unit) {
         onExpandedChange = { expanded = it }
     ) {
         OutlinedTextField(
-            value = selected,
+            value = SparseInfill.label(selected),
             onValueChange = {},
             readOnly = true,
             label = { Text("Infill Pattern") },
@@ -3465,9 +3466,9 @@ fun InfillPatternDropdown(selected: String, onSelect: (String) -> Unit) {
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
-            patterns.forEach { pattern ->
+            patterns.forEach { (pattern, label) ->
                 DropdownMenuItem(
-                    text = { Text(pattern.replaceFirstChar { it.uppercase() }) },
+                    text = { Text(label) },
                     onClick = {
                         onSelect(pattern)
                         expanded = false

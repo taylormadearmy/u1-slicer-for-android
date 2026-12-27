@@ -1,5 +1,6 @@
 package com.u1.slicer.slice
 
+import com.u1.slicer.data.SparseInfill
 import com.u1.slicer.data.SliceConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -56,7 +57,9 @@ class GenericMachineProfile private constructor(
         val selectedSource = if (extruderCount == 1) selectSingleNozzleFilament(source.orEmpty(), sourceFilamentIndex) else source.orEmpty()
         selectedSource.filterKeys { it in PROCESS_KEYS }.forEach { (key, value) -> config[key] = normalized(key, value) }
         overrides.filterKeys { it in PROCESS_KEYS }.forEach { (key, value) -> config[key] = normalized(key, value) }
-        config.entries.toList().forEach { (key, value) -> config[key] = normalized(key, value) }
+        config.entries.toList().forEach { (key, value) ->
+            config[key] = SparseInfill.normalizeSetting(key, normalized(key, value))
+        }
         // Orca's skirt envelope uses skirt_height even when zero loops generate no lines.
         if (strings(config["skirt_loops"]).singleOrNull()?.toIntOrNull() == 0) config["skirt_height"] = "0"
         config["nozzle_diameter"] = strings(settings["nozzle_diameter"])

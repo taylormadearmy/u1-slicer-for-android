@@ -1,5 +1,6 @@
 package com.u1.slicer.ui
 
+import com.u1.slicer.data.SparseInfill
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -128,7 +129,7 @@ fun SlicingOverridesAccordion(
     }
     setting("Infill Pattern", "infillPattern", "sparse_infill_pattern", overrides.infillPattern, job?.fillPattern,
         update = { overrides.copy(infillPattern = it) }) { value, commit, close ->
-        ChoiceDialog("Infill Pattern", value, listOf("gyroid", "grid", "lines", "honeycomb", "cubic", "triangles", "rectilinear", "adaptive_cubic", "lightning").map { it to formatFileValue(it) }, commit, close)
+        ChoiceDialog("Infill Pattern", SparseInfill.canonical(value), SparseInfill.choices, commit, close)
     }
     setting("Infill Speed", "sparseInfillSpeed", "sparse_infill_speed", overrides.sparseInfillSpeed, unit = "mm/s",
         update = { overrides.copy(sparseInfillSpeed = it) }) { value, commit, close ->
@@ -423,6 +424,7 @@ internal fun overrideSummary(
             "0", "false" -> "off"
             else -> formatFileValue(value)
         }
+        if (fileKey == SparseInfill.KEY) return SparseInfill.label(value.toString())
         if (factory is String) return value.toString().replace('_', ' ')
         if (unit == "mm/s" && value.toString() == "0") return "Auto"
         val number = if (unit == "%" && !fromFile && value is Float && value.isFinite())

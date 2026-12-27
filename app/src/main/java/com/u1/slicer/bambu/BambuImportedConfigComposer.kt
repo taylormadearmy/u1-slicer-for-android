@@ -1,5 +1,6 @@
 package com.u1.slicer.bambu
 
+import com.u1.slicer.data.SparseInfill
 import com.u1.slicer.slice.SlicerTarget
 
 /**
@@ -145,13 +146,14 @@ internal object BambuImportedConfigComposer {
         source: Any? = null,
         override: Any? = null,
     ) {
-        values[key] = value
+        val normalized = SparseInfill.normalizeSetting(key, value)
+        values[key] = normalized
         val previous = provenance[key]
         provenance[key] = Provenance(
             sourceValue = source ?: previous?.sourceValue,
             targetReplacement = previous?.targetReplacement,
             explicitOverride = override,
-            finalValue = value,
+            finalValue = normalized,
             disposition = disposition,
         )
     }

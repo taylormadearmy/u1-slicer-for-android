@@ -1,5 +1,6 @@
 package com.u1.slicer
 
+import com.u1.slicer.data.SparseInfill
 import com.u1.slicer.ui.documentDisplayName
 import android.app.ActivityManager
 import android.app.Application
@@ -9906,7 +9907,6 @@ internal fun buildProfileOverridesImpl(
         "top_surface_pattern" to topSurfacePattern,
         "bottom_surface_pattern" to bottomSurfacePattern,
         "sparse_infill_density" to "${(infillDensity * 100).toInt()}%",
-        "sparse_infill_pattern" to infillPattern,
         "reduce_infill_retraction" to if (reduceInfillRetraction) "1" else "0",
         "wall_generator" to wallGenerator,
         "seam_position" to seamPosition,
@@ -9949,6 +9949,10 @@ internal fun buildProfileOverridesImpl(
         result["filament_colour"] = MutableList(effectiveFilamentCount) { i ->
             filamentColours.getOrNull(i) ?: "#FFFFFF"
         }
+    }
+
+    if (!hasSourceConfig || ov.infillPattern.mode != OverrideMode.USE_FILE) {
+        result[SparseInfill.KEY] = SparseInfill.canonical(infillPattern)
     }
 
     // sparse_infill_speed: 0 means "auto" — only emit when the user has overridden to a

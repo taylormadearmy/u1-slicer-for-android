@@ -533,13 +533,6 @@ static void applyConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const SliceConfi
     dpc.set_key_value("top_shell_layers", new Slic3r::ConfigOptionInt(config.top_solid_layers));
     dpc.set_key_value("bottom_shell_layers", new Slic3r::ConfigOptionInt(config.bottom_solid_layers));
 
-    // Infill (OrcaSlicer keys)
-    Slic3r::InfillPattern pattern = Slic3r::InfillPattern::ipGyroid;
-    if (config.fill_pattern == "grid") pattern = Slic3r::InfillPattern::ipGrid;
-    else if (config.fill_pattern == "honeycomb") pattern = Slic3r::InfillPattern::ipHoneycomb;
-    else if (config.fill_pattern == "line") pattern = Slic3r::InfillPattern::ipLine;
-    else if (config.fill_pattern == "rectilinear") pattern = Slic3r::InfillPattern::ipRectilinear;
-
     // F87/F91 (2026-05-25): gate fallbacks on !has_embedded_profile so an imported
     // OrcaSlicer process profile / user-tuned library filament can win. When the Kotlin
     // ProfileEmbedder has authored the embed (is_snapmaker_profile=true) the embed's
@@ -547,7 +540,10 @@ static void applyConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const SliceConfi
     // SlicingOverrides, so trust it. Raw STL (no embed) still gets these SliceConfig-
     // derived defaults.
     if (!has_embedded_profile) {
-        dpc.set_key_value("sparse_infill_pattern", new Slic3r::ConfigOptionEnum<Slic3r::InfillPattern>(pattern));
+        // Use the same strict Orca enum parser as explicit Bambu overrides.
+        Slic3r::ConfigSubstitutionContext substitutions{
+            Slic3r::ForwardCompatibilitySubstitutionRule::Disable};
+        dpc.set_deserialize("sparse_infill_pattern", config.fill_pattern, substitutions);
         dpc.set_key_value("sparse_infill_density", new Slic3r::ConfigOptionPercent(config.fill_density * 100.0));
     }
 

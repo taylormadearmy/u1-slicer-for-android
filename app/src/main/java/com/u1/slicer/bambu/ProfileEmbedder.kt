@@ -1,5 +1,6 @@
 package com.u1.slicer.bambu
 
+import com.u1.slicer.data.SparseInfill
 import android.content.Context
 import android.util.Log
 import com.u1.slicer.machine.MachineProfile
@@ -277,6 +278,8 @@ class ProfileEmbedder(private val context: Context) {
             U1NozzlePolicy.applyDefaults(config, it, targetExtruderCount)
         }
 
+        sourceConfig?.get(SparseInfill.KEY)?.let { config[SparseInfill.KEY] = it }
+
         // F87: layer on user-imported process profile keys. Sits above the bundled
         // standard_0.20mm.json defaults / Bambu source config and below user filament
         // settings + slicing overrides.
@@ -293,6 +296,8 @@ class ProfileEmbedder(private val context: Context) {
         for ((key, value) in overrides) {
             config[key] = value
         }
+
+        config[SparseInfill.KEY]?.let { config[SparseInfill.KEY] = SparseInfill.normalizeSetting(SparseInfill.KEY, it) }
 
         // Sanitize
         sanitizeConfig(config, targetExtruderCount)
