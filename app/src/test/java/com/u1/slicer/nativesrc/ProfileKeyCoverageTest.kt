@@ -15,6 +15,17 @@ class ProfileKeyCoverageTest {
     private val nonOverridableKeys = setOf("mixed_filament_definitions")
 
     @Test
+    fun supportThresholdUsesOrcaIntegerTypeAcrossTargetsAndDiagnostics() {
+        val source = nativeSource()
+        val writers = Regex("""set_key_value\("support_threshold_angle",\s*new Slic3r::(\w+)""")
+            .findAll(source).map { it.groupValues[1] }.toList()
+        assertTrue("Expected U1 and Bambu integer writes, got $writers",
+            writers.size >= 2 && writers.all { it == "ConfigOptionInt" })
+        assertTrue("Diagnostics must read the same type as PrintConfig",
+            """dpc.option<Slic3r::ConfigOptionInt>("support_threshold_angle")""" in source)
+    }
+
+    @Test
     fun profileKeys_coverEveryApplyConfigWrite() {
         val source = nativeSource()
         val profileKeys = quotedStrings(blockFor(source, "static const char* profile_keys[]"))

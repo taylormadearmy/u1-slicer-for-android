@@ -372,7 +372,7 @@ static void applyBambuConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const Slice
     if (explicitly_overrides("support_type"))
         dpc.set_deserialize("support_type", config.support_type, bambu_substitutions);
     if (explicitly_overrides("support_threshold_angle"))
-        dpc.set_key_value("support_threshold_angle", new Slic3r::ConfigOptionFloat(config.support_angle));
+        dpc.set_key_value("support_threshold_angle", new Slic3r::ConfigOptionInt(static_cast<int>(config.support_angle)));
     if (explicitly_overrides("support_filament"))
         dpc.set_key_value("support_filament", new Slic3r::ConfigOptionInt(config.support_filament));
     if (explicitly_overrides("support_interface_filament"))
@@ -1867,7 +1867,7 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
             support_enabled = support_enabled_opt->value;
         }
         double support_angle = config.support_angle;
-        if (auto* support_angle_opt = dpc.option<Slic3r::ConfigOptionFloat>("support_threshold_angle")) {
+        if (auto* support_angle_opt = dpc.option<Slic3r::ConfigOptionInt>("support_threshold_angle")) {
             support_angle = support_angle_opt->value;
         }
         std::ostringstream slice_context;
