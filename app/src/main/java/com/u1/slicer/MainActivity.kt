@@ -2628,8 +2628,6 @@ fun PrepareScreen(
                             // PrintSetupSection so both live in ONE card.
                             // fix35: Smart Paint moved to the 3D-viewer overlay (top-right icon).
                             // Single-colour Smart Paint entry previously here is gone.
-                            Text("Slice settings · Overrides are saved across projects",
-                                style = MaterialTheme.typography.labelMedium)
                             ConfigCard(
                                 prepareConfig.getOrNull() ?: config, viewModel::updateConfig,
                                 settingsError = prepareConfig.exceptionOrNull()?.message,
@@ -3341,14 +3339,23 @@ fun ConfigCard(
                 Text("Slice Settings", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
 
-            // Quick summary
+            val overrideSearch = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+            val modifiedOnly = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            fun shortcut(query: String): Modifier = if (onOverridesChange == null) Modifier else Modifier.clickable {
+                modifiedOnly.value = false
+                overrideSearch.value = query
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                QuickStat("Layer", if (settingsError == null) "%.2f mm".format(config.layerHeight) else "—")
-                QuickStat("Infill", "%.0f%%".format(config.fillDensity * 100))
-                QuickStat("Support", if (config.supportEnabled) "On" else "Off")
+                QuickStat("Layer", if (settingsError == null) "%.2f mm".format(config.layerHeight) else "—", shortcut("Layer Height"))
+                QuickStat("Infill", if (settingsError == null) "%.0f%%".format(config.fillDensity * 100) else "—", shortcut("Infill Density"))
+                QuickStat("Support", when {
+                    settingsError != null -> "—"
+                    config.supportEnabled -> "On"
+                    else -> "Off"
+                }, shortcut("Supports"))
             }
             settingsError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
@@ -3401,6 +3408,11 @@ fun ConfigCard(
                     extruderPresets = extruderPresets,
                     colorMapping = colorMapping,
                     effectiveLayerHeight = if (settingsError == null) config.layerHeight else null,
+                    effectiveConfig = config.takeIf { settingsError == null },
+                    settingsError = settingsError,
+                    search = overrideSearch,
+                    modifiedFilter = modifiedOnly,
+                    saveImmediately = true,
                 )
             }
 
@@ -3416,8 +3428,8 @@ fun ConfigCard(
 }
 
 @Composable
-fun QuickStat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+fun QuickStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         Text(label, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))

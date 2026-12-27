@@ -2,6 +2,11 @@ package com.u1.slicer.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.u1.slicer.data.SliceConfig
+import com.u1.slicer.buildProfileOverridesImpl
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -56,766 +61,251 @@ fun SlicingOverridesAccordion(
     extruderPresets: List<ExtruderPreset> = emptyList(),
     colorMapping: List<Int>? = null,
     effectiveLayerHeight: Float? = null,
+    effectiveConfig: SliceConfig? = null,
+    settingsError: String? = null,
+    search: MutableState<String> = rememberSaveable { mutableStateOf("") },
+    modifiedFilter: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
+    saveImmediately: Boolean = false,
 ) {
-    var expandedSection by remember { mutableStateOf<String?>(defaultExpandedSection) }
+    var expandedSection by rememberSaveable { mutableStateOf(defaultExpandedSection) }
+    var modifiedOnly by modifiedFilter
+    var query by search
+    val filtering = modifiedOnly || query.isNotBlank()
+    val job = remember(effectiveConfig, overrides) { effectiveConfig?.let { overrides.resolveInto(it) } }
+    val profile = remember(job, overrides, sourceConfig != null) {
+        job?.let { buildProfileOverridesImpl(it, overrides, it.extruderCount, hasSourceConfig = sourceConfig != null) }
+    }
+    val sections = mutableListOf<OverrideSection>()
 
-    // F86: global "Reset all overrides" affordance — only visible when at least
-    // one override is active. Reset returns every field to USE_FILE (so files
-    // with embedded profiles regain their values; STL/raw paths fall back to
-    // app defaults via the existing slicing pipeline).
-    val totalOverrides = overrides.totalOverrideCount()
-    if (totalOverrides > 0) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = {
-                onOverridesChange(SlicingOverrides(flowCalibration = overrides.flowCalibration))
-            }) {
-                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Reset all overrides ($totalOverrides)")
+    fun section(id: String, title: String, icon: ImageVector) {
+        sections += OverrideSection(id, title, icon)
+    }
+
+    fun <T : Any> setting(
+        label: String, key: String, fileKey: String, current: OverrideValue<T>,
+        resolved: T? = null, unit: String = "",
+        update: (OverrideValue<T>) -> SlicingOverrides,
+        editor: @Composable (T, (T) -> Unit, () -> Unit) -> Unit,
+    ) {
+        // ORCA_DEFAULTS uses the same types as the corresponding OverrideValue properties.
+        @Suppress("UNCHECKED_CAST")
+        val factory = SlicingOverrides.ORCA_DEFAULTS.getValue(key) as T
+        val file = sourceConfig?.get(fileKey)
+        val summary = overrideSummary(current, factory, resolved, file, unit, settingsError, profile, fileKey)
+        sections.last().rows += SettingRow(label, fileKey, current.mode) {
+            OverrideRow(label, summary, current.mode, onModeChange = {
+                onOverridesChange(update(current.copy(mode = it)))
+            }) { close ->
+                editor(current.value ?: resolved ?: factory, {
+                    onOverridesChange(update(OverrideValue(OverrideMode.OVERRIDE, it)))
+                    close()
+                }, close)
             }
         }
     }
 
-    ExpandableOverrideSection(
-        title = "Layer & Infill",
-        icon = Icons.Default.Layers,
-        overrideCount = overrides.layerAndInfillOverrideCount(),
-        expanded = expandedSection == "layer",
-        onToggle = { expandedSection = if (expandedSection == "layer") null else "layer" }
-    ) {
-        effectiveLayerHeight?.let {
-            Text("For this job: ${"%.2f".format(it)} mm", style = MaterialTheme.typography.bodySmall)
-        }
-        OverrideRow(
-            label = "Layer Height",
-            override = overrides.layerHeight,
-            defaultHint = "0.2 mm",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(layerHeight = overrides.layerHeight.copy(mode = mode))) },
-            fileKey = "layer_height",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideFloatField(
-                    value = overrides.layerHeight.value ?: effectiveLayerHeight ?: 0.2f,
-                    suffix = "mm",
-                    onValueChange = { onOverridesChange(overrides.copy(layerHeight = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
 
-        OverrideRow(
-            label = "Infill Density",
-            override = overrides.infillDensity,
-            defaultHint = "15%",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(infillDensity = overrides.infillDensity.copy(mode = mode))) },
-            fileKey = "sparse_infill_density",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideFloatField(
-                    value = (overrides.infillDensity.value ?: 0.15f) * 100f,
-                    suffix = "%",
-                    onValueChange = { onOverridesChange(overrides.copy(infillDensity = OverrideValue(OverrideMode.OVERRIDE, it / 100f))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Wall Count",
-            override = overrides.wallCount,
-            defaultHint = "2",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(wallCount = overrides.wallCount.copy(mode = mode))) },
-            fileKey = "wall_loops",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideIntField(
-                    value = overrides.wallCount.value ?: 2,
-                    onValueChange = { onOverridesChange(overrides.copy(wallCount = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        val wallGenerators = listOf("classic" to "Classic", "arachne" to "Arachne")
-        OverrideRow(
-            label = "Wall Generator",
-            override = overrides.wallGenerator,
-            defaultHint = "Arachne",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(wallGenerator = overrides.wallGenerator.copy(mode = mode))) },
-            fileKey = "wall_generator",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideDropdown(
-                    value = overrides.wallGenerator.value ?: "arachne",
-                    options = wallGenerators.map { it.first },
-                    labels = wallGenerators.map { it.second },
-                    onValueChange = { onOverridesChange(overrides.copy(wallGenerator = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        val seamPositions = listOf(
-            "nearest" to "Nearest",
-            "aligned" to "Aligned",
-            "aligned_back" to "Aligned Back",
-            "back" to "Back",
-            "random" to "Random"
-        )
-        OverrideRow(
-            label = "Seam Position",
-            override = overrides.seamPosition,
-            defaultHint = "Aligned",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(seamPosition = overrides.seamPosition.copy(mode = mode))) },
-            fileKey = "seam_position",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideDropdown(
-                    value = overrides.seamPosition.value ?: "aligned",
-                    options = seamPositions.map { it.first },
-                    labels = seamPositions.map { it.second },
-                    onValueChange = { onOverridesChange(overrides.copy(seamPosition = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Infill Pattern",
-            override = overrides.infillPattern,
-            defaultHint = "gyroid",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(infillPattern = overrides.infillPattern.copy(mode = mode))) },
-            fileKey = "sparse_infill_pattern",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                val patterns = listOf("gyroid", "grid", "lines", "honeycomb", "cubic", "triangles", "rectilinear", "adaptive_cubic", "lightning")
-                OverrideDropdown(
-                    value = overrides.infillPattern.value ?: "gyroid",
-                    options = patterns,
-                    onValueChange = { onOverridesChange(overrides.copy(infillPattern = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Infill Speed",
-            override = overrides.sparseInfillSpeed,
-            defaultHint = "auto",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(sparseInfillSpeed = overrides.sparseInfillSpeed.copy(mode = mode))) },
-            fileKey = "sparse_infill_speed",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideIntField(
-                    value = overrides.sparseInfillSpeed.value ?: 0,
-                    suffix = "mm/s",
-                    onValueChange = { onOverridesChange(overrides.copy(sparseInfillSpeed = OverrideValue(OverrideMode.OVERRIDE, it.coerceAtLeast(0)))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Top Shell Layers",
-            override = overrides.topShellLayers,
-            defaultHint = "5",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(topShellLayers = overrides.topShellLayers.copy(mode = mode))) },
-            fileKey = "top_shell_layers",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideIntField(
-                    value = overrides.topShellLayers.value ?: 5,
-                    onValueChange = { onOverridesChange(overrides.copy(topShellLayers = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0, 20)))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Bottom Shell Layers",
-            override = overrides.bottomShellLayers,
-            defaultHint = "4",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(bottomShellLayers = overrides.bottomShellLayers.copy(mode = mode))) },
-            fileKey = "bottom_shell_layers",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideIntField(
-                    value = overrides.bottomShellLayers.value ?: 4,
-                    onValueChange = { onOverridesChange(overrides.copy(bottomShellLayers = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0, 20)))) }
-                )
-            }
-        )
-
-        val surfacePatterns = listOf(
-            "monotonic" to "Monotonic",
-            "monotonicaline" to "Monotonic Line",
-            "alignedrectilinear" to "Aligned Rectilinear",
-            "concentric" to "Concentric",
-            "hilbertcurve" to "Hilbert Curve",
-            "archimedeanChords" to "Archimedean Chords",
-            "octagramspiral" to "Octagram Spiral"
-        )
-        OverrideRow(
-            label = "Top Surface Pattern",
-            override = overrides.topSurfacePattern,
-            defaultHint = "Monotonic",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(topSurfacePattern = overrides.topSurfacePattern.copy(mode = mode))) },
-            fileKey = "top_surface_pattern",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideDropdown(
-                    value = overrides.topSurfacePattern.value ?: "monotonic",
-                    options = surfacePatterns.map { it.first },
-                    labels = surfacePatterns.map { it.second },
-                    onValueChange = { onOverridesChange(overrides.copy(topSurfacePattern = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Bottom Surface Pattern",
-            override = overrides.bottomSurfacePattern,
-            defaultHint = "Monotonic",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(bottomSurfacePattern = overrides.bottomSurfacePattern.copy(mode = mode))) },
-            fileKey = "bottom_surface_pattern",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideDropdown(
-                    value = overrides.bottomSurfacePattern.value ?: "monotonic",
-                    options = surfacePatterns.map { it.first },
-                    labels = surfacePatterns.map { it.second },
-                    onValueChange = { onOverridesChange(overrides.copy(bottomSurfacePattern = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        val ironingTypes = listOf(
-            "no ironing" to "Off",
-            "top" to "Top surfaces",
-            "topmost" to "Topmost surface",
-            "solid" to "All solid layers",
-        )
-        OverrideRow(
-            label = "Ironing",
-            override = overrides.ironing,
-            defaultHint = "Off",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(ironing = overrides.ironing.copy(mode = mode))) },
-            fileKey = "ironing_type",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideDropdown(
-                    value = overrides.ironing.value ?: "no ironing",
-                    options = ironingTypes.map { it.first },
-                    labels = ironingTypes.map { it.second },
-                    onValueChange = { onOverridesChange(overrides.copy(ironing = OverrideValue(OverrideMode.OVERRIDE, it))) },
-                )
-            },
-        )
-
-        OverrideRow(
-            label = "Reduce Infill Retraction",
-            override = overrides.reduceInfillRetraction,
-            defaultHint = "Off",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(reduceInfillRetraction = overrides.reduceInfillRetraction.copy(mode = mode))) },
-            fileKey = "reduce_infill_retraction",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideToggle(
-                    value = overrides.reduceInfillRetraction.value ?: false,
-                    onValueChange = { onOverridesChange(overrides.copy(reduceInfillRetraction = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
+    section("layer", "Layer & Infill", Icons.Default.Layers)
+    setting("Layer Height", "layerHeight", "layer_height", overrides.layerHeight, job?.layerHeight, unit = "mm",
+        update = { overrides.copy(layerHeight = it) }) { value, commit, close ->
+        OverrideFloatField("Layer Height", value, "mm", commit, close, min = 0.0001f)
+    }
+    setting("Infill Density", "infillDensity", "sparse_infill_density", overrides.infillDensity, job?.fillDensity, unit = "%",
+        update = { overrides.copy(infillDensity = it) }) { value, commit, close ->
+        OverrideFloatField("Infill Density", value * 100f, "%", { commit(it / 100f) }, close, max = 100f)
+    }
+    setting("Wall Count", "wallCount", "wall_loops", overrides.wallCount, job?.perimeters,
+        update = { overrides.copy(wallCount = it) }) { value, commit, close ->
+        OverrideIntField("Wall Count", value, "", commit, close)
+    }
+    setting("Wall Generator", "wallGenerator", "wall_generator", overrides.wallGenerator,
+        update = { overrides.copy(wallGenerator = it) }) { value, commit, close ->
+        ChoiceDialog("Wall Generator", value, listOf("classic" to "Classic", "arachne" to "Arachne"), commit, close)
+    }
+    setting("Seam Position", "seamPosition", "seam_position", overrides.seamPosition,
+        update = { overrides.copy(seamPosition = it) }) { value, commit, close ->
+        ChoiceDialog("Seam Position", value, listOf("nearest", "aligned", "aligned_back", "back", "random").map { it to formatFileValue(it) }, commit, close)
+    }
+    setting("Infill Pattern", "infillPattern", "sparse_infill_pattern", overrides.infillPattern, job?.fillPattern,
+        update = { overrides.copy(infillPattern = it) }) { value, commit, close ->
+        ChoiceDialog("Infill Pattern", value, listOf("gyroid", "grid", "lines", "honeycomb", "cubic", "triangles", "rectilinear", "adaptive_cubic", "lightning").map { it to formatFileValue(it) }, commit, close)
+    }
+    setting("Infill Speed", "sparseInfillSpeed", "sparse_infill_speed", overrides.sparseInfillSpeed, unit = "mm/s",
+        update = { overrides.copy(sparseInfillSpeed = it) }) { value, commit, close ->
+        OverrideIntField("Infill Speed", value, "mm/s", commit, close)
+    }
+    setting("Top Shell Layers", "topShellLayers", "top_shell_layers", overrides.topShellLayers, job?.topSolidLayers,
+        update = { overrides.copy(topShellLayers = it) }) { value, commit, close ->
+        OverrideIntField("Top Shell Layers", value, "", commit, close, range = 0..20)
+    }
+    setting("Bottom Shell Layers", "bottomShellLayers", "bottom_shell_layers", overrides.bottomShellLayers, job?.bottomSolidLayers,
+        update = { overrides.copy(bottomShellLayers = it) }) { value, commit, close ->
+        OverrideIntField("Bottom Shell Layers", value, "", commit, close, range = 0..20)
+    }
+    val surfacePatterns = listOf(
+        "monotonic" to "Monotonic",
+        "monotonicaline" to "Monotonic Line",
+        "alignedrectilinear" to "Aligned Rectilinear",
+        "concentric" to "Concentric",
+        "hilbertcurve" to "Hilbert Curve",
+        "archimedeanChords" to "Archimedean Chords",
+        "octagramspiral" to "Octagram Spiral"
+    )
+    setting("Top Surface Pattern", "topSurfacePattern", "top_surface_pattern", overrides.topSurfacePattern,
+        update = { overrides.copy(topSurfacePattern = it) }) { value, commit, close ->
+        ChoiceDialog("Top Surface Pattern", value, surfacePatterns, commit, close)
+    }
+    setting("Bottom Surface Pattern", "bottomSurfacePattern", "bottom_surface_pattern", overrides.bottomSurfacePattern,
+        update = { overrides.copy(bottomSurfacePattern = it) }) { value, commit, close ->
+        ChoiceDialog("Bottom Surface Pattern", value, surfacePatterns, commit, close)
+    }
+    setting("Ironing", "ironing", "ironing_type", overrides.ironing,
+        update = { overrides.copy(ironing = it) }) { value, commit, close ->
+        ChoiceDialog("Ironing", value, listOf("no ironing" to "Off", "top" to "Top surfaces",
+            "topmost" to "Topmost surface", "solid" to "All solid layers"), commit, close)
+    }
+    setting("Reduce Infill Retraction", "reduceInfillRetraction", "reduce_infill_retraction", overrides.reduceInfillRetraction,
+        update = { overrides.copy(reduceInfillRetraction = it) }) { value, commit, close ->
+        ChoiceDialog("Reduce Infill Retraction", value, listOf(true to "Enabled", false to "Disabled"), commit, close)
     }
 
-    ExpandableOverrideSection(
-        title = "Support",
-        icon = Icons.Default.Architecture,
-        overrideCount = overrides.supportOverrideCount(),
-        expanded = expandedSection == "support",
-        onToggle = { expandedSection = if (expandedSection == "support") null else "support" }
-    ) {
-        OverrideRow(
-            label = "Supports",
-            override = overrides.supports,
-            defaultHint = "Off",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(supports = overrides.supports.copy(mode = mode))) },
-            fileKey = "enable_support",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideToggle(
-                    value = overrides.supports.value ?: false,
-                    onValueChange = { onOverridesChange(overrides.copy(supports = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
+    section("support", "Support", Icons.Default.Architecture)
+    setting("Supports", "supports", "enable_support", overrides.supports, job?.supportEnabled,
+        update = { overrides.copy(supports = it) }) { value, commit, close ->
+        ChoiceDialog("Supports", value, listOf(true to "Enabled", false to "Disabled"), commit, close)
+    }
+    setting("Support Type", "supportType", "support_type", overrides.supportType, job?.supportType,
+        update = { overrides.copy(supportType = it) }) { value, commit, close ->
+        ChoiceDialog("Support Type", value, listOf("normal(auto)" to "Normal", "tree(auto)" to "Tree"), commit, close)
+    }
+    setting("Threshold Angle", "supportAngle", "support_threshold_angle", overrides.supportAngle, job?.supportAngle?.toInt(), unit = "°",
+        update = { overrides.copy(supportAngle = it) }) { value, commit, close ->
+        OverrideIntField("Threshold Angle", value, "°", commit, close, range = 0..90)
+    }
+    setting("Build Plate Only", "supportBuildPlateOnly", "support_on_build_plate_only", overrides.supportBuildPlateOnly,
+        update = { overrides.copy(supportBuildPlateOnly = it) }) { value, commit, close ->
+        ChoiceDialog("Build Plate Only", value, listOf(true to "Enabled", false to "Disabled"), commit, close)
+    }
+    setting("Support Pattern", "supportPattern", "support_base_pattern", overrides.supportPattern,
+        update = { overrides.copy(supportPattern = it) }) { value, commit, close ->
+        ChoiceDialog("Support Pattern", value, listOf("default", "rectilinear", "rectilinear_grid", "honeycomb", "lightning").map { it to formatFileValue(it) }, commit, close)
+    }
+    setting("Pattern Spacing", "supportPatternSpacing", "support_base_pattern_spacing", overrides.supportPatternSpacing, unit = "mm",
+        update = { overrides.copy(supportPatternSpacing = it) }) { value, commit, close ->
+        OverrideFloatField("Pattern Spacing", value, "mm", commit, close)
+    }
+    setting("Interface Top Layers", "supportInterfaceTopLayers", "support_interface_top_layers", overrides.supportInterfaceTopLayers,
+        update = { overrides.copy(supportInterfaceTopLayers = it) }) { value, commit, close ->
+        OverrideIntField("Interface Top Layers", value, "", commit, close, range = 0..10)
+    }
+    setting("Interface Bottom Layers", "supportInterfaceBottomLayers", "support_interface_bottom_layers", overrides.supportInterfaceBottomLayers,
+        update = { overrides.copy(supportInterfaceBottomLayers = it) }) { value, commit, close ->
+        OverrideIntField("Interface Bottom Layers", value, "", commit, close, range = 0..10)
+    }
+    val filamentOptions = (listOf(SupportFilamentOption(0, "Default")) +
+        buildSupportFilamentOptions(extruderPresets, colorMapping, filamentCount))
+        .map { it.configValue to it.label }
+    setting("Support Filament", "supportFilament", "support_filament", overrides.supportFilament, job?.supportFilament,
+        update = { overrides.copy(supportFilament = it) }) { value, commit, close ->
+        ChoiceDialog("Support Filament", value, filamentOptions, commit, close)
+    }
+    setting("Interface Filament", "supportInterfaceFilament", "support_interface_filament", overrides.supportInterfaceFilament, job?.supportInterfaceFilament,
+        update = { overrides.copy(supportInterfaceFilament = it) }) { value, commit, close ->
+        ChoiceDialog("Interface Filament", value, filamentOptions, commit, close)
+    }
+    setting("XY Distance", "supportXyDistance", "support_object_xy_distance", overrides.supportXyDistance, unit = "mm",
+        update = { overrides.copy(supportXyDistance = it) }) { value, commit, close ->
+        OverrideFloatField("XY Distance", value, "mm", commit, close, max = 5f)
+    }
+    setting("Interface Pattern", "supportInterfacePattern", "support_interface_pattern", overrides.supportInterfacePattern,
+        update = { overrides.copy(supportInterfacePattern = it) }) { value, commit, close ->
+        ChoiceDialog("Interface Pattern", value, listOf("auto" to "Auto", "rectilinear" to "Rectilinear",
+                        "concentric" to "Concentric", "rectilinear_grid" to "Rectilinear Grid"), commit, close)
+    }
+    setting("Interface Spacing", "supportInterfaceSpacing", "support_interface_spacing", overrides.supportInterfaceSpacing, unit = "mm",
+        update = { overrides.copy(supportInterfaceSpacing = it) }) { value, commit, close ->
+        OverrideFloatField("Interface Spacing", value, "mm", commit, close, max = 5f)
+    }
+    setting("Support Speed", "supportSpeed", "support_speed", overrides.supportSpeed, unit = "mm/s",
+        update = { overrides.copy(supportSpeed = it) }) { value, commit, close ->
+        OverrideIntField("Support Speed", value, "mm/s", commit, close)
+    }
+    setting("Branch Angle", "treeSupportBranchAngle", "tree_support_branch_angle", overrides.treeSupportBranchAngle, unit = "°",
+        update = { overrides.copy(treeSupportBranchAngle = it) }) { value, commit, close ->
+        OverrideIntField("Branch Angle", value, "°", commit, close, range = 0..60)
+    }
+    setting("Branch Distance", "treeSupportBranchDistance", "tree_support_branch_distance", overrides.treeSupportBranchDistance, unit = "mm",
+        update = { overrides.copy(treeSupportBranchDistance = it) }) { value, commit, close ->
+        OverrideFloatField("Branch Distance", value, "mm", commit, close, min = 0.5f, max = 20f)
+    }
+    setting("Branch Diameter", "treeSupportBranchDiameter", "tree_support_branch_diameter", overrides.treeSupportBranchDiameter, unit = "mm",
+        update = { overrides.copy(treeSupportBranchDiameter = it) }) { value, commit, close ->
+        OverrideFloatField("Branch Diameter", value, "mm", commit, close, min = 0.5f, max = 20f)
+    }
 
-        if (overrides.supports.mode == OverrideMode.OVERRIDE && overrides.supports.value == true) {
-            OverrideRow(
-                label = "  Support Type",
-                override = overrides.supportType,
-                defaultHint = "Normal (Auto)",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportType = overrides.supportType.copy(mode = mode))) },
-                fileKey = "support_type",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    val types = listOf("normal(auto)" to "Normal", "tree(auto)" to "Tree")
-                    OverrideDropdown(
-                        value = overrides.supportType.value ?: "normal(auto)",
-                        options = types.map { it.first },
-                        labels = types.map { it.second },
-                        onValueChange = { onOverridesChange(overrides.copy(supportType = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                    )
-                }
-            )
+    section("tower", "Prime Tower", Icons.Default.ViewInAr)
+    setting("Prime Tower", "primeTower", "enable_prime_tower", overrides.primeTower, job?.wipeTowerEnabled,
+        update = { overrides.copy(primeTower = it) }) { value, commit, close ->
+        ChoiceDialog("Prime Tower", value, listOf(true to "Enabled", false to "Disabled"), commit, close)
+    }
+    setting("Prime Volume", "primeVolume", "prime_volume", overrides.primeVolume, unit = "mm³",
+        update = { overrides.copy(primeVolume = it) }) { value, commit, close ->
+        OverrideIntField("Prime Volume", value, "mm³", commit, close)
+    }
+    setting("Tower Brim Width", "primeTowerBrimWidth", "prime_tower_brim_width", overrides.primeTowerBrimWidth, unit = "mm",
+        update = { overrides.copy(primeTowerBrimWidth = it) }) { value, commit, close ->
+        OverrideFloatField("Tower Brim Width", value, "mm", commit, close)
+    }
+    setting("Brim Chamfer", "primeTowerBrimChamfer", "prime_tower_brim_chamfer", overrides.primeTowerBrimChamfer,
+        update = { overrides.copy(primeTowerBrimChamfer = it) }) { value, commit, close ->
+        ChoiceDialog("Brim Chamfer", value, listOf(true to "Enabled", false to "Disabled"), commit, close)
+    }
+    setting("Chamfer Max Width", "primeTowerChamferMaxWidth", "prime_tower_brim_chamfer_max_width", overrides.primeTowerChamferMaxWidth, unit = "mm",
+        update = { overrides.copy(primeTowerChamferMaxWidth = it) }) { value, commit, close ->
+        OverrideFloatField("Chamfer Max Width", value, "mm", commit, close)
+    }
+    setting("Tower Width", "primeTowerWidth", "prime_tower_width", overrides.primeTowerWidth, job?.wipeTowerWidth, unit = "mm",
+        update = { overrides.copy(primeTowerWidth = it) }) { value, commit, close ->
+        OverrideFloatField("Tower Width", value, "mm", commit, close)
+    }
+    setting("Tower Rotation", "wipeTowerRotationAngle", "wipe_tower_rotation_angle", overrides.wipeTowerRotationAngle, unit = "°",
+        update = { overrides.copy(wipeTowerRotationAngle = it) }) { value, commit, close ->
+        OverrideFloatField("Tower Rotation", value, "°", commit, close, min = -360f, max = 360f)
+    }
 
-            OverrideRow(
-                label = "  Threshold Angle",
-                override = overrides.supportAngle,
-                defaultHint = "30\u00B0",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportAngle = overrides.supportAngle.copy(mode = mode))) },
-                fileKey = "support_threshold_angle",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideIntField(
-                        value = overrides.supportAngle.value ?: 30,
-                        suffix = "\u00B0",
-                        onValueChange = { onOverridesChange(overrides.copy(supportAngle = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0, 90)))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Build Plate Only",
-                override = overrides.supportBuildPlateOnly,
-                defaultHint = "Off",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportBuildPlateOnly = overrides.supportBuildPlateOnly.copy(mode = mode))) },
-                fileKey = "support_on_build_plate_only",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideToggle(
-                        value = overrides.supportBuildPlateOnly.value ?: false,
-                        onValueChange = { onOverridesChange(overrides.copy(supportBuildPlateOnly = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Support Pattern",
-                override = overrides.supportPattern,
-                defaultHint = "Default",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportPattern = overrides.supportPattern.copy(mode = mode))) },
-                fileKey = "support_base_pattern",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    val patterns = listOf("default", "rectilinear", "rectilinear_grid", "honeycomb", "lightning")
-                    OverrideDropdown(
-                        value = overrides.supportPattern.value ?: "default",
-                        options = patterns,
-                        onValueChange = { onOverridesChange(overrides.copy(supportPattern = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Pattern Spacing",
-                override = overrides.supportPatternSpacing,
-                defaultHint = "2.5 mm",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportPatternSpacing = overrides.supportPatternSpacing.copy(mode = mode))) },
-                fileKey = "support_base_pattern_spacing",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideFloatField(
-                        value = overrides.supportPatternSpacing.value ?: 2.5f,
-                        suffix = "mm",
-                        onValueChange = { onOverridesChange(overrides.copy(supportPatternSpacing = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Interface Top Layers",
-                override = overrides.supportInterfaceTopLayers,
-                defaultHint = "3",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportInterfaceTopLayers = overrides.supportInterfaceTopLayers.copy(mode = mode))) },
-                fileKey = "support_interface_top_layers",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideIntField(
-                        value = overrides.supportInterfaceTopLayers.value ?: 3,
-                        onValueChange = { onOverridesChange(overrides.copy(supportInterfaceTopLayers = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0, 10)))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Interface Bottom Layers",
-                override = overrides.supportInterfaceBottomLayers,
-                defaultHint = "0",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportInterfaceBottomLayers = overrides.supportInterfaceBottomLayers.copy(mode = mode))) },
-                fileKey = "support_interface_bottom_layers",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideIntField(
-                        value = overrides.supportInterfaceBottomLayers.value ?: 0,
-                        onValueChange = { onOverridesChange(overrides.copy(supportInterfaceBottomLayers = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0, 10)))) }
-                    )
-                }
-            )
-
-            // Phase 2 §4 Step 7 — `support_filament` and
-            // `support_interface_filament` are 1-based indices into the file's
-            // canonical filament list (NOT physical slot indices). The slicer
-            // reads them as "use file-filament N to print supports / interface".
-            // For multi-filament files, the dropdown shows up to filamentCount
-            // entries; falls back to 1..4 (slot count) when filamentCount is
-            // null (settings screen with no model loaded).
-            val supportFilamentOptions = listOf(SupportFilamentOption(0, "Default")) +
-                buildSupportFilamentOptions(
-                    extruderPresets = extruderPresets,
-                    colorMapping = colorMapping,
-                    filamentCount = filamentCount,
-                )
-            OverrideRow(
-                label = "  Support Filament",
-                override = overrides.supportFilament,
-                defaultHint = "Default",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportFilament = overrides.supportFilament.copy(mode = mode))) },
-                fileKey = "support_filament",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideDropdown(
-                        value = (overrides.supportFilament.value ?: 0).toString(),
-                        options = supportFilamentOptions.map { it.configValue.toString() },
-                        labels = supportFilamentOptions.map { it.label },
-                        onValueChange = { onOverridesChange(overrides.copy(supportFilament = OverrideValue(OverrideMode.OVERRIDE, it.toIntOrNull() ?: 0))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Interface Filament",
-                override = overrides.supportInterfaceFilament,
-                defaultHint = "Default",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportInterfaceFilament = overrides.supportInterfaceFilament.copy(mode = mode))) },
-                fileKey = "support_interface_filament",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideDropdown(
-                        value = (overrides.supportInterfaceFilament.value ?: 0).toString(),
-                        options = supportFilamentOptions.map { it.configValue.toString() },
-                        labels = supportFilamentOptions.map { it.label },
-                        onValueChange = { onOverridesChange(overrides.copy(supportInterfaceFilament = OverrideValue(OverrideMode.OVERRIDE, it.toIntOrNull() ?: 0))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  XY Distance",
-                override = overrides.supportXyDistance,
-                defaultHint = "0.35 mm",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportXyDistance = overrides.supportXyDistance.copy(mode = mode))) },
-                fileKey = "support_object_xy_distance",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideFloatField(
-                        value = overrides.supportXyDistance.value ?: 0.35f,
-                        suffix = "mm",
-                        onValueChange = { onOverridesChange(overrides.copy(supportXyDistance = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0f, 5f)))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Interface Pattern",
-                override = overrides.supportInterfacePattern,
-                defaultHint = "Auto",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportInterfacePattern = overrides.supportInterfacePattern.copy(mode = mode))) },
-                fileKey = "support_interface_pattern",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    val patterns = listOf("auto" to "Auto", "rectilinear" to "Rectilinear",
-                        "concentric" to "Concentric", "rectilinear_grid" to "Rectilinear Grid")
-                    OverrideDropdown(
-                        value = overrides.supportInterfacePattern.value ?: "auto",
-                        options = patterns.map { it.first },
-                        labels = patterns.map { it.second },
-                        onValueChange = { onOverridesChange(overrides.copy(supportInterfacePattern = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Interface Spacing",
-                override = overrides.supportInterfaceSpacing,
-                defaultHint = "0.5 mm",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportInterfaceSpacing = overrides.supportInterfaceSpacing.copy(mode = mode))) },
-                fileKey = "support_interface_spacing",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideFloatField(
-                        value = overrides.supportInterfaceSpacing.value ?: 0.5f,
-                        suffix = "mm",
-                        onValueChange = { onOverridesChange(overrides.copy(supportInterfaceSpacing = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0f, 5f)))) }
-                    )
-                }
-            )
-
-            OverrideRow(
-                label = "  Support Speed",
-                override = overrides.supportSpeed,
-                defaultHint = "auto",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(supportSpeed = overrides.supportSpeed.copy(mode = mode))) },
-                fileKey = "support_speed",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideIntField(
-                        value = overrides.supportSpeed.value ?: 0,
-                        suffix = "mm/s",
-                        onValueChange = { onOverridesChange(overrides.copy(supportSpeed = OverrideValue(OverrideMode.OVERRIDE, it.coerceAtLeast(0)))) }
-                    )
-                }
-            )
-
-            // Tree support parameters — only shown when tree support type is selected
-            val isTree = (overrides.supportType.value ?: "normal(auto)").startsWith("tree")
-            if (isTree) {
-                OverrideRow(
-                    label = "  Branch Angle",
-                    override = overrides.treeSupportBranchAngle,
-                    defaultHint = "40\u00B0",
-                    onModeChange = { mode -> onOverridesChange(overrides.copy(treeSupportBranchAngle = overrides.treeSupportBranchAngle.copy(mode = mode))) },
-                    fileKey = "tree_support_branch_angle",
-                    sourceConfig = sourceConfig,
-                    valueContent = {
-                        OverrideIntField(
-                            value = overrides.treeSupportBranchAngle.value ?: 40,
-                            suffix = "\u00B0",
-                            onValueChange = { onOverridesChange(overrides.copy(treeSupportBranchAngle = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0, 60)))) }
-                        )
-                    }
-                )
-
-                OverrideRow(
-                    label = "  Branch Distance",
-                    override = overrides.treeSupportBranchDistance,
-                    defaultHint = "5.0 mm",
-                    onModeChange = { mode -> onOverridesChange(overrides.copy(treeSupportBranchDistance = overrides.treeSupportBranchDistance.copy(mode = mode))) },
-                    fileKey = "tree_support_branch_distance",
-                    sourceConfig = sourceConfig,
-                    valueContent = {
-                        OverrideFloatField(
-                            value = overrides.treeSupportBranchDistance.value ?: 5.0f,
-                            suffix = "mm",
-                            onValueChange = { onOverridesChange(overrides.copy(treeSupportBranchDistance = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0.5f, 20f)))) }
-                        )
-                    }
-                )
-
-                OverrideRow(
-                    label = "  Branch Diameter",
-                    override = overrides.treeSupportBranchDiameter,
-                    defaultHint = "5.0 mm",
-                    onModeChange = { mode -> onOverridesChange(overrides.copy(treeSupportBranchDiameter = overrides.treeSupportBranchDiameter.copy(mode = mode))) },
-                    fileKey = "tree_support_branch_diameter",
-                    sourceConfig = sourceConfig,
-                    valueContent = {
-                        OverrideFloatField(
-                            value = overrides.treeSupportBranchDiameter.value ?: 5.0f,
-                            suffix = "mm",
-                            onValueChange = { onOverridesChange(overrides.copy(treeSupportBranchDiameter = OverrideValue(OverrideMode.OVERRIDE, it.coerceIn(0.5f, 20f)))) }
-                        )
-                    }
-                )
-            }
+    section("temp", "Temperature", Icons.Default.Thermostat)
+    if (plateType != null && onPlateTypeChange != null) {
+        sections.last().rows += SettingRow("Plate Type", "plate_type", null) {
+            PlateTypeRow(plateType, onPlateTypeChange)
+        }
+    }
+    if (bedTemp != null && onBedTempChange != null) {
+        sections.last().rows += SettingRow("Bed Temp", "bed_temperature", null) {
+            var editing by rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { editing = true }) { Text("Bed Temp · $bedTemp°C · Plate setting") }
+            if (editing) OverrideIntField("Bed Temp", bedTemp, "°C", {
+                onBedTempChange(it)
+                editing = false
+            }, { editing = false })
+        }
+    }
+    if (bedTemp == null || onBedTempChange == null || overrides.bedTemp.mode != OverrideMode.USE_FILE) {
+        setting("Bed Temp", "bedTemp", "hot_plate_temp", overrides.bedTemp, job?.bedTemp, unit = "°C",
+            update = { overrides.copy(bedTemp = it) }) { value, commit, close ->
+            OverrideIntField("Bed Temp", value, "°C", commit, close)
         }
     }
 
-    ExpandableOverrideSection(
-        title = "Prime Tower",
-        icon = Icons.Default.ViewInAr,
-        overrideCount = overrides.primeTowerOverrideCount(),
-        expanded = expandedSection == "tower",
-        onToggle = { expandedSection = if (expandedSection == "tower") null else "tower" }
-    ) {
-        OverrideRow(
-            label = "Prime Tower",
-            override = overrides.primeTower,
-            defaultHint = "Off",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(primeTower = overrides.primeTower.copy(mode = mode))) },
-            fileKey = "enable_prime_tower",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideToggle(
-                    value = overrides.primeTower.value ?: false,
-                    onValueChange = { onOverridesChange(overrides.copy(primeTower = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Prime Volume",
-            override = overrides.primeVolume,
-            defaultHint = "45",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(primeVolume = overrides.primeVolume.copy(mode = mode))) },
-            fileKey = "prime_volume",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideIntField(
-                    value = overrides.primeVolume.value ?: 45,
-                    onValueChange = { onOverridesChange(overrides.copy(primeVolume = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Tower Brim Width",
-            override = overrides.primeTowerBrimWidth,
-            defaultHint = "3 mm",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(primeTowerBrimWidth = overrides.primeTowerBrimWidth.copy(mode = mode))) },
-            fileKey = "prime_tower_brim_width",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideFloatField(
-                    value = overrides.primeTowerBrimWidth.value ?: 3f,
-                    suffix = "mm",
-                    onValueChange = { onOverridesChange(overrides.copy(primeTowerBrimWidth = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Brim Chamfer",
-            override = overrides.primeTowerBrimChamfer,
-            defaultHint = "On",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(primeTowerBrimChamfer = overrides.primeTowerBrimChamfer.copy(mode = mode))) },
-            fileKey = "prime_tower_brim_chamfer",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideToggle(
-                    value = overrides.primeTowerBrimChamfer.value ?: true,
-                    onValueChange = { onOverridesChange(overrides.copy(primeTowerBrimChamfer = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Chamfer Max Width",
-            override = overrides.primeTowerChamferMaxWidth,
-            defaultHint = "5 mm",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(primeTowerChamferMaxWidth = overrides.primeTowerChamferMaxWidth.copy(mode = mode))) },
-            fileKey = "prime_tower_brim_chamfer_max_width",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideFloatField(
-                    value = overrides.primeTowerChamferMaxWidth.value ?: 5f,
-                    suffix = "mm",
-                    onValueChange = { onOverridesChange(overrides.copy(primeTowerChamferMaxWidth = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Tower Width",
-            override = overrides.primeTowerWidth,
-            defaultHint = "35 mm",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(primeTowerWidth = overrides.primeTowerWidth.copy(mode = mode))) },
-            fileKey = "prime_tower_width",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideFloatField(
-                    value = overrides.primeTowerWidth.value ?: 35f,
-                    suffix = "mm",
-                    onValueChange = { onOverridesChange(overrides.copy(primeTowerWidth = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Tower Rotation",
-            override = overrides.wipeTowerRotationAngle,
-            defaultHint = "0°",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(wipeTowerRotationAngle = overrides.wipeTowerRotationAngle.copy(mode = mode))) },
-            fileKey = "wipe_tower_rotation_angle",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideFloatField(
-                    value = overrides.wipeTowerRotationAngle.value ?: 0f,
-                    suffix = "°",
-                    onValueChange = { onOverridesChange(overrides.copy(wipeTowerRotationAngle = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
+    section("other", "Other", Icons.Default.Tune)
+    setting("Brim Width", "brimWidth", "brim_width", overrides.brimWidth, job?.brimWidth, unit = "mm",
+        update = { overrides.copy(brimWidth = it) }) { value, commit, close ->
+        OverrideFloatField("Brim Width", value, "mm", commit, close)
     }
-
-    ExpandableOverrideSection(
-        title = "Temperature",
-        icon = Icons.Default.Thermostat,
-        overrideCount = overrides.temperatureOverrideCount(),
-        expanded = expandedSection == "temp",
-        onToggle = { expandedSection = if (expandedSection == "temp") null else "temp" }
-    ) {
-        if (plateType != null && onPlateTypeChange != null) {
-            PlateTypeRow(selectedPlate = plateType, onPlateChange = onPlateTypeChange)
-        }
-        if (bedTemp != null && onBedTempChange != null) {
-            // Simple editable bed temp field — value is set by plate type preset
-            // and can be adjusted directly by the user.
-            BedTempField(value = bedTemp, onValueChange = onBedTempChange)
-        } else {
-            // Fallback: 3-way override toggle (when plate type UI is not wired)
-            OverrideRow(
-                label = "Bed Temp",
-                override = overrides.bedTemp,
-                defaultHint = "60\u00B0C",
-                onModeChange = { mode -> onOverridesChange(overrides.copy(bedTemp = overrides.bedTemp.copy(mode = mode))) },
-                fileKey = "hot_plate_temp",
-                sourceConfig = sourceConfig,
-                valueContent = {
-                    OverrideIntField(
-                        value = overrides.bedTemp.value ?: 60,
-                        suffix = "\u00B0C",
-                        onValueChange = { onOverridesChange(overrides.copy(bedTemp = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                    )
-                }
-            )
-        }
+    setting("Skirt Loops", "skirtLoops", "skirt_loops", overrides.skirtLoops, job?.skirtLoops,
+        update = { overrides.copy(skirtLoops = it) }) { value, commit, close ->
+        OverrideIntField("Skirt Loops", value, "", commit, close)
     }
-
-    ExpandableOverrideSection(
-        title = "Other",
-        icon = Icons.Default.Tune,
-        overrideCount = overrides.otherOverrideCount(),
-        expanded = expandedSection == "other",
-        onToggle = { expandedSection = if (expandedSection == "other") null else "other" }
-    ) {
-        OverrideRow(
-            label = "Brim Width",
-            override = overrides.brimWidth,
-            defaultHint = "0 mm",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(brimWidth = overrides.brimWidth.copy(mode = mode))) },
-            fileKey = "brim_width",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideFloatField(
-                    value = overrides.brimWidth.value ?: 0f,
-                    suffix = "mm",
-                    onValueChange = { onOverridesChange(overrides.copy(brimWidth = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
-        OverrideRow(
-            label = "Skirt Loops",
-            override = overrides.skirtLoops,
-            defaultHint = "0",
-            onModeChange = { mode -> onOverridesChange(overrides.copy(skirtLoops = overrides.skirtLoops.copy(mode = mode))) },
-            fileKey = "skirt_loops",
-            sourceConfig = sourceConfig,
-            valueContent = {
-                OverrideIntField(
-                    value = overrides.skirtLoops.value ?: 0,
-                    onValueChange = { onOverridesChange(overrides.copy(skirtLoops = OverrideValue(OverrideMode.OVERRIDE, it))) }
-                )
-            }
-        )
-
+    sections.last().rows += SettingRow("Flow Calibration", "flow_calibration", null) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -828,6 +318,136 @@ fun SlicingOverridesAccordion(
             )
         }
     }
+
+    val total = overrides.totalOverrideCount()
+    val orcaCount = sections.sumOf { section -> section.rows.count { it.mode == OverrideMode.ORCA_DEFAULT } }
+    Text(
+        if (saveImmediately) "Overrides save immediately across projects."
+        else "Save applies overrides across projects. Plate and bed changes save immediately.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    Text("File falls back to the job profile for missing values. Orca uses factory defaults. Tap a setting to change its source.",
+        style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(
+        value = query, onValueChange = { query = it },
+        label = { Text("Search slice settings") },
+        trailingIcon = if (query.isNotEmpty()) {{ TextButton(onClick = { query = "" }) { Text("Clear") } }} else null,
+        modifier = Modifier.fillMaxWidth(), singleLine = true
+    )
+    FilterChip(selected = modifiedOnly, onClick = { modifiedOnly = !modifiedOnly },
+        label = { Text("Modified only ($total)") })
+    if (total + orcaCount > 0) {
+        TextButton(onClick = {
+            onOverridesChange(SlicingOverrides(flowCalibration = overrides.flowCalibration))
+            modifiedOnly = false
+        }) {
+            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Reset all overrides and Orca selections to File")
+        }
+        Text("Keeps flow calibration, plate and direct bed temperature settings.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+
+    var found = false
+    for (section in sections) {
+        val rows = section.rows.filter { it.matches(query, modifiedOnly, section.title) }
+        if (rows.isEmpty()) continue
+        found = true
+        key(section.id) {
+            ExpandableOverrideSection(
+                title = section.title, icon = section.icon,
+                overrideCount = section.rows.count { it.mode == OverrideMode.OVERRIDE },
+                expanded = filtering || expandedSection == section.id,
+                onToggle = if (filtering) null else ({
+                    expandedSection = if (expandedSection == section.id) null else section.id
+                })
+            ) {
+                if (rows.any { it.fileKey == "layer_height" }) {
+                    effectiveLayerHeight?.let {
+                        Text("For this job: ${"%.2f".format(it)} mm", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (section.id == "support") {
+                    Text("Support settings apply when supports are enabled. Branch settings require tree supports.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                for (row in rows) key(row.fileKey) { row.content() }
+            }
+        }
+    }
+    if (!found) Text("No matching settings")
+}
+
+private class OverrideSection(val id: String, val title: String, val icon: ImageVector) {
+    val rows = mutableListOf<SettingRow>()
+}
+
+internal class SettingRow(
+    val label: String, val fileKey: String, val mode: OverrideMode?,
+    val content: @Composable () -> Unit,
+) {
+    fun matches(query: String, modifiedOnly: Boolean, section: String): Boolean =
+        (!modifiedOnly || mode == OverrideMode.OVERRIDE) &&
+            query.trim().split(' ').all { word ->
+                "$section $label $fileKey".contains(word, ignoreCase = true)
+            }
+}
+
+internal fun overrideSummary(
+    current: OverrideValue<*>, factory: Any, resolved: Any?, file: Any?, unit: String, error: String?,
+    profile: Map<String, Any>? = null, fileKey: String = "",
+): String {
+    if (error != null) return "Unavailable · $error"
+    val raw = if (file is List<*>) file.firstOrNull() else file
+    fun display(value: Any, fromFile: Boolean = false): String {
+        if (factory is Boolean) return when (value.toString()) {
+            "1", "true" -> "on"
+            "0", "false" -> "off"
+            else -> formatFileValue(value)
+        }
+        if (factory is String) return value.toString().replace('_', ' ')
+        if (unit == "mm/s" && value.toString() == "0") return "Auto"
+        val number = if (unit == "%" && !fromFile && value is Float && value.isFinite())
+            value.toString().toBigDecimal().movePointRight(2).stripTrailingZeros().toPlainString()
+        else value.toString().removeSuffix(".0")
+        return when {
+            unit.isEmpty() || number.endsWith(unit) -> number
+            unit == "%" || unit.startsWith("°") -> "$number$unit"
+            else -> "$number $unit"
+        }
+    }
+    val source = when (current.mode) {
+        OverrideMode.OVERRIDE -> if (current.value != null) "Override" else "No override value"
+        OverrideMode.ORCA_DEFAULT -> "Orca"
+        OverrideMode.USE_FILE -> if (raw == null) "Job profile" else "File"
+    }
+    val selected = when (current.mode) {
+        OverrideMode.OVERRIDE -> current.value
+        OverrideMode.ORCA_DEFAULT -> factory
+        OverrideMode.USE_FILE -> null
+    }
+    // A key omitted by the profile builder passes through from the source 3MF.
+    if (current.mode == OverrideMode.USE_FILE && profile != null) {
+        val emitted = profile[fileKey]
+        if (emitted == null && raw != null) return "${display(raw, true)} · File"
+        if (emitted != null && emitted !is List<*>) {
+            val actual = display(emitted, true)
+            if (raw != null && display(raw, true) != actual)
+                return "$actual · Job (file has ${display(raw, true)})"
+            return "$actual · Job profile"
+        }
+    }
+    if (resolved != null) {
+        val actual = display(resolved)
+        if (selected != null && selected != resolved) return "$actual · Job ($source requested ${display(selected)})"
+        if (current.mode == OverrideMode.USE_FILE && raw != null && display(raw, true) != actual)
+            return "$actual · Job (file has ${display(raw, true)})"
+        return "$actual · $source"
+    }
+    if (selected != null) return "${display(selected)} · $source"
+    if (raw != null) return "${display(raw, true)} · File"
+    return "Unavailable · No file or profile value"
 }
 
 // ---- Reusable override UI components ----
@@ -837,7 +457,7 @@ fun ExpandableOverrideSection(
     title: String,
     icon: ImageVector,
     expanded: Boolean,
-    onToggle: () -> Unit,
+    onToggle: (() -> Unit)?,
     overrideCount: Int = 0,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -850,7 +470,7 @@ fun ExpandableOverrideSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onToggle() }
+                    .clickable(enabled = onToggle != null) { onToggle?.invoke() }
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -873,7 +493,7 @@ fun ExpandableOverrideSection(
                     }
                     Spacer(Modifier.width(8.dp))
                 }
-                Icon(
+                if (onToggle != null) Icon(
                     if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     "Toggle"
                 )
@@ -946,145 +566,116 @@ internal fun buildSupportFilamentOptions(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> OverrideRow(
-    label: String,
-    override: OverrideValue<T>,
-    defaultHint: String,
-    onModeChange: (OverrideMode) -> Unit,
-    fileKey: String? = null,
-    sourceConfig: Map<String, Any>? = null,
-    valueContent: @Composable () -> Unit
+private fun OverrideRow(
+    label: String, summary: String, mode: OverrideMode, onModeChange: (OverrideMode) -> Unit,
+    editor: @Composable (() -> Unit) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // F86: solid dot indicator when the row has a user override.
-                // 6dp circle in the primary colour, leading the label.
-                if (override.mode == OverrideMode.OVERRIDE) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
+    var menu by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().clickable { menu = true }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.bodyMedium)
+                Text(summary, style = MaterialTheme.typography.bodySmall,
+                    color = if (mode == OverrideMode.OVERRIDE) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (override.mode == OverrideMode.ORCA_DEFAULT) {
-                Text(
-                    defaultHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                )
+            Icon(Icons.Default.ExpandMore, "Change source or value")
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            for (choice in OverrideMode.entries) {
+                DropdownMenuItem(text = { Text(when (choice) {
+                    OverrideMode.USE_FILE -> "File"
+                    OverrideMode.ORCA_DEFAULT -> "Orca"
+                    OverrideMode.OVERRIDE -> "Override"
+                }) }, onClick = {
+                    menu = false
+                    if (choice == OverrideMode.OVERRIDE) editing = true else onModeChange(choice)
+                })
             }
         }
+    }
+    if (editing) editor { editing = false }
+}
 
-        val fileValue = fileKey?.let { key -> sourceConfig?.get(key)?.let { formatFileValue(it) } }
-        if (fileValue != null) {
-            Text(
-                "File: $fileValue",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-            )
-        }
-
-        val modes = OverrideMode.entries
-        val modeLabels = listOf("File", "Orca", "Override")
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    selected = override.mode == mode,
-                    onClick = { onModeChange(mode) },
-                    shape = SegmentedButtonDefaults.itemShape(index, modes.size)
-                ) {
-                    Text(modeLabels[index], style = MaterialTheme.typography.labelSmall)
+@Composable
+private fun <T> ChoiceDialog(
+    label: String, value: T, options: List<Pair<T, String>>, commit: (T) -> Unit, close: () -> Unit,
+) {
+    AlertDialog(onDismissRequest = close, title = { Text(label) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for ((option, name) in options) {
+                    Row(Modifier.fillMaxWidth().clickable { commit(option) }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = value == option, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(name)
+                    }
                 }
             }
-        }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Cancel") } })
+}
 
-        if (override.mode == OverrideMode.OVERRIDE) {
-            valueContent()
-        }
+private val decimalPattern = Regex("""-?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)""")
+
+internal fun validDecimal(text: String, parsed: Float?, min: Float, max: Float): Float? =
+    parsed?.takeIf { decimalPattern.matches(text.trim()) && it.isFinite() && it in min..max }
+
+internal fun validInteger(text: String, range: IntRange): Int? =
+    text.trim().toIntOrNull()?.takeIf { it in range }
+
+@Composable
+private fun OverrideFloatField(
+    label: String, value: Float, unit: String, commit: (Float) -> Unit, close: () -> Unit,
+    min: Float = 0f, max: Float = Float.MAX_VALUE,
+) {
+    val initial = if (value.isFinite()) value.toString().toBigDecimal().stripTrailingZeros().toPlainString() else ""
+    val hint = if (max == Float.MAX_VALUE) "Enter a number ≥ $min" else "Enter a number from $min to $max"
+    NumberDialog(label, initial, unit, KeyboardType.Decimal, hint, commit, close) {
+        validDecimal(it, it.toFloatLenient(), min, max)
     }
 }
 
 @Composable
-fun OverrideFloatField(
-    value: Float,
-    suffix: String = "",
-    onValueChange: (Float) -> Unit
+private fun OverrideIntField(
+    label: String, value: Int, unit: String, commit: (Int) -> Unit, close: () -> Unit,
+    range: IntRange = 0..Int.MAX_VALUE,
 ) {
-    var text by remember(value) { mutableStateOf(if (value == value.toInt().toFloat()) value.toInt().toString() else "%.2f".format(value)) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = {
-            text = it
-            it.toFloatLenient()?.let { f -> onValueChange(f) }
-        },
-        suffix = if (suffix.isNotEmpty()) {{ Text(suffix) }} else null,
-        modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        singleLine = true
-    )
-}
-
-@Composable
-fun OverrideIntField(
-    value: Int,
-    suffix: String = "",
-    onValueChange: (Int) -> Unit
-) {
-    var text by remember(value) { mutableStateOf(value.toString()) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = {
-            text = it
-            it.toIntOrNull()?.let { i -> onValueChange(i) }
-        },
-        suffix = if (suffix.isNotEmpty()) {{ Text(suffix) }} else null,
-        modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        singleLine = true
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun OverrideDropdown(
-    value: String,
-    options: List<String>,
-    labels: List<String> = options,
-    onValueChange: (String) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val displayValue = labels.getOrElse(options.indexOf(value)) { value }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-        OutlinedTextField(
-            value = displayValue,
-            onValueChange = {},
-            readOnly = true,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.fillMaxWidth().menuAnchor()
-        )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEachIndexed { idx, option ->
-                DropdownMenuItem(
-                    text = { Text(labels.getOrElse(idx) { option }) },
-                    onClick = {
-                        onValueChange(option)
-                        expanded = false
-                    }
-                )
-            }
-        }
+    val hint = if (range.last == Int.MAX_VALUE) "Enter a whole number ≥ ${range.first}"
+        else "Enter a whole number from ${range.first} to ${range.last}"
+    NumberDialog(label, value.toString(), unit, KeyboardType.Number, hint, commit, close) {
+        validInteger(it, range)
     }
+}
+
+@Composable
+private fun <T : Any> NumberDialog(
+    label: String, initial: String, unit: String, keyboard: KeyboardType, hint: String,
+    commit: (T) -> Unit, close: () -> Unit, parse: (String) -> T?,
+) {
+    var draft by rememberSaveable { mutableStateOf(initial) }
+    val parsed = parse(draft)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(label) },
+        text = {
+            OutlinedTextField(
+                value = draft, onValueChange = { draft = it },
+                suffix = { Text(unit) }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                isError = parsed == null,
+                supportingText = { if (parsed == null) Text(hint) },
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = parsed != null, onClick = { parsed?.let(commit) }) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
 }
 
 /**
@@ -1118,41 +709,5 @@ fun PlateTypeRow(
                 }
             }
         }
-    }
-}
-
-/**
- * Simple bed temp field: shows the current value (set by plate type preset) and lets the
- * user adjust it directly.  No File/Orca/Override toggle — just a number you can change.
- */
-@Composable
-fun BedTempField(value: Int, onValueChange: (Int) -> Unit) {
-    var text by remember(value) { mutableStateOf(value.toString()) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = {
-            text = it
-            it.toIntOrNull()?.let { temp -> onValueChange(temp) }
-        },
-        label = { Text("Bed Temp") },
-        suffix = { Text("\u00B0C") },
-        modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        singleLine = true
-    )
-}
-
-@Composable
-fun OverrideToggle(value: Boolean, onValueChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(if (value) "Enabled" else "Disabled",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-        Spacer(Modifier.width(8.dp))
-        Switch(checked = value, onCheckedChange = onValueChange)
     }
 }
