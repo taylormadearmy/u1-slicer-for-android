@@ -2,6 +2,19 @@
 
 The default build still uses the original JNI library. The 2.4.3 build is for testing. Both use the same app ID and include unrelated local Bambu work present in the checkout. Neither diagnostic change below is enabled in either build.
 
+## Local verification
+
+At `fa516c26`, the completed changes passed 2,487 JVM tests. Final Android 17 runs on the Pixel 9a passed 35 targeted candidate tests and 24 standard tests, with zero skips or failures. These overlap and are a subset of the device suite. Both APKs passed 16 KB LOAD/RELRO, extraction manifest and packaged library hash checks. The candidate exports 65 JNI methods and uses NDK 26 Release with Clang 17.0.2. The standard APK was reinstalled after instrumentation.
+
+Local files under `app/build/outputs/v6/` and their SHA-256 values
+
+| Debug APK | SHA-256 |
+|---|---|
+| `u1-slicer-v6-support-debug.apk` | `9c611c9b2f65442a345649351f07e720fb1bfd7d7d92b7f6b5ddb277f5cceaac` |
+| `u1-slicer-v6-243-features-debug.apk` | `a834f1afe811b2a485c2b925a70234180522557429bc54986eac729675a43956` |
+
+No physical print, upgrade, release signing or Play Protect validation was performed.
+
 ## Controlled comparisons
 
 The [source investigation](v6-engine-source-deltas.md) suggested two independent tests. The [measurements](v6-deposition.json) identify each stripped library by SHA-256 because the diagnostic variants report the same runtime version as the candidate. The dirty version string identifies the isolated native checkout, where the integration bridge was copied for compilation. The fork remains at `9a908c5de99b`.
