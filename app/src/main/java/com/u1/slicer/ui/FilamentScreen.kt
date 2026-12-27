@@ -111,6 +111,7 @@ fun FilamentScreen(
             physicalFilamentColours = physicalColours,
             physicalFilamentLabels = (0 until physicalSlotCount).map { "E${it + 1}" },
             editingRow = editingMix,
+            suggestedPairs = suggestedMixPairs(extruderPresets, projectMixes + libraryMixes),
             onConfirmN = { components, weights, mode, topMixMode, fineTopLines, ironingGlaze ->
                 val edit = editingMix
                 val id = if (edit != null) {

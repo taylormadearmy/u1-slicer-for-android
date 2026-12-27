@@ -287,6 +287,7 @@ fun U1NavGraph(
                     physicalFilamentColours = physicalColours,
                     physicalFilamentLabels = (0 until numPhysical).map { "E${it + 1}" },
                     editingRow = editMixRow,
+                    suggestedPairs = com.u1.slicer.ui.suggestedMixPairs(extruderPresets, projectMixes + libraryMixes),
                     onConfirmN = { components, weights, mode, topMixMode, fineTopLines, ironingGlaze ->
                         val editing = editMixRow
                         if (editing != null) {

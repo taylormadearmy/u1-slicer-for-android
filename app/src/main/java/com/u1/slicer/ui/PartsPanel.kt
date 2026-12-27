@@ -318,6 +318,7 @@ private fun FilamentChooserDialog(
             physicalFilamentColours = physicalColours,
             physicalFilamentLabels = physicalLabels,
             editingRow = editingMix,
+            suggestedPairs = suggestedMixPairs(extruderPresets, projectMixes + libraryMixes),
             onConfirmN = { components, weights, mode, topMixMode, fineTopLines, ironingGlaze ->
                 val edit = editingMix
                 if (edit != null) {

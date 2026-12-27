@@ -67,6 +67,7 @@ fun CreateMixSlotDialog(
     physicalFilamentColours: List<Color>,        // size 1..4
     physicalFilamentLabels: List<String>,        // size matches colours
     editingRow: MixedFilamentRow? = null,
+    suggestedPairs: List<List<Int>> = emptyList(),
     onConfirmN: (components: List<Int>, weights: List<Int>,
         distributionMode: MixedFilamentRow.MixDistributionMode,
         topMixMode: MixedFilamentRow.TopMixMode,
@@ -93,6 +94,7 @@ fun CreateMixSlotDialog(
     var typingIndex by remember { mutableStateOf(-1) }
     var typingText by remember { mutableStateOf("") }
     val isEditing = editingRow != null
+    var showSuggestions by remember { mutableStateOf(false) }
     val canConfirm = components.distinct().size == components.size && components.size >= 2
 
     // --- Match-a-colour (pick-a-colour) state ---
@@ -180,6 +182,40 @@ fun CreateMixSlotDialog(
                         onDismiss = { matching = false },
                     )
                 }
+                if (!isEditing && suggestedPairs.isNotEmpty()) {
+                    TextButton(onClick = { showSuggestions = !showSuggestions }) {
+                        Text(if (showSuggestions) "Hide suggestions" else "Suggested 50/50 mixes (${suggestedPairs.size})")
+                    }
+                    if (showSuggestions) {
+                        Text("Estimated colours from matching materials. Pick a pair to edit before saving.",
+                            style = MaterialTheme.typography.bodySmall)
+                        suggestedPairs.chunked(2).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { pair ->
+                                    FilterChip(
+                                        modifier = Modifier.weight(1f),
+                                        selected = components == pair && weights == listOf(50, 50),
+                                        leadingIcon = {
+                                            MixedSlotSwatch(pair.map { physicalFilamentColours[it - 1] },
+                                                listOf(50, 50), size = 24.dp)
+                                        },
+                                        label = { Text(pair.joinToString(" + ") { "E$it" }) },
+                                        onClick = {
+                                            components = pair
+                                            weights = listOf(50, 50)
+                                            typingIndex = -1
+                                            matchTarget = null
+                                            matchBadge = null
+                                            matchNote = null
+                                            matchCount = 2
+                                            showSuggestions = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 MixWeightBar(
                     colours = components.map { physicalFilamentColours.getOrNull(it - 1) ?: Color.Gray },
                     weights = weights,
@@ -189,7 +225,7 @@ fun CreateMixSlotDialog(
                 )
                 // Live "Result" preview: the actual blended colour this mix produces, so the
                 // user sees what they're making while editing weights / after a match.
-                val resultColour = remember(components, weights) {
+                val resultColour = remember(physicalFilamentColours, components, weights) {
                     mixBlendedColour(
                         components.map { physicalFilamentColours.getOrNull(it - 1) ?: Color.Gray },
                         weights,

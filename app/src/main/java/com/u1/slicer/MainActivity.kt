@@ -581,6 +581,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 fun requestSend(gcodePath: String, startPrint: Boolean) {
+                    when (printerViewModel.sendingState.value) {
+                        PrinterViewModel.SendingState.Preparing, PrinterViewModel.SendingState.Uploading -> return
+                        else -> Unit
+                    }
                     if (pendingMappingSend != null || pendingBambuSend != null || pendingPlainGcodePrint != null) return
                     val embedded = if (gcodePath.isBlank()) viewModel.getEmbeddedBambuGcodeProject() else null
                     val review = PreviewSendReview(appSlicerState, latestSliceArtifact, previewActivePrinter, embedded)
@@ -6393,6 +6397,7 @@ fun PrepareMixSlotsSectionContent(
             physicalFilamentColours = physicalColours,
             physicalFilamentLabels = physicalColours.indices.map { "E${it + 1}" },
             editingRow = editingRow,
+            suggestedPairs = com.u1.slicer.ui.suggestedMixPairs(extruderPresets, projectMixes + libraryMixes),
             onConfirmN = { components, weights, mode, topMixMode, fineTopLines, ironingGlaze ->
                 val edit = editingRow
                 if (edit != null) {
