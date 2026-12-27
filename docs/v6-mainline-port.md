@@ -62,6 +62,10 @@ Strip with NDK llvm-strip `--strip-unneeded` into `app/.cxx/v6-mainline/apk/jniL
 
 The pilot built with Clang 17.0.2 has 65 JNI exports and 28,925,448 stripped bytes. Its SHA-256 is `01e4ef242ae34b2cdae985fc36c9d48ea77aa2d02edd40f3b582257b561f6c91`. The library inside the APK matched byte for byte. The APK passed 16 KB LOAD and RELRO checks, dependency checks and extraction manifest validation. Local Android changes were present, so expect a dirty runtime label. The pilot rejects painted, multi-tool, wipe tower and ColorMix jobs and checks the resulting tool plan before processing.
 
+## Pixel verification
+
+The initial single-tool build passed six smoke tests. Expanding to 38 tests found one failure. Raw U1 STL output lacked Klipper object definitions because its temperature fallback uses Marlin. The Android bridge now sets the U1 label flag after profile merging. Only object definition, start and end commands use that flag. The corrected build passed [40 selected tests](v6-engine-experiments.md) including the original failure, U1 to Marlin switching in one process, A1 Mini, temperatures, support generation, cancellation, repeatability, imported assignments and bridge controls.
+
 ## Outstanding work
 
 * Mainline already initializes instance and object IDs and checks empty painted polygons. Its Clipper2 path needs independent finite and overflow tests. The Clipper1 arithmetic patches do not apply.

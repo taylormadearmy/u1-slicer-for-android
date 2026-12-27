@@ -1,5 +1,18 @@
 # Pixel 9a engine comparison and feature builds
 
+## Final Pixel verification on 27 December 2026
+
+A fresh JVM execution passed 2,488 tests with no skips. All eight native provenance tests passed.
+
+| Engine | Independent tests run | Failed | Skipped | Local debug APK under `app/build/outputs/v6/` |
+| --- | ---: | ---: | ---: | --- |
+| Snapmaker 2.4.3 with palette, tower and late conversion patches | 614 | 0 | 0 | `u1-slicer-v6-243-combined-debug.apk` |
+| Mainline 2.5.4 with U1 object labels | 40 selected | 0 | 0 | `u1-slicer-v6-254-labels-debug.apk` |
+
+Both runs used the dedicated Pixel 9a, Android Test Orchestrator and strict bridge parity. The 40 selected tests overlap the full suite. The mainline run also includes pilot-only rejection and recovery tests. External fixture tests and physical print quality remain unverified. Both APKs include the existing local app edits, passed native packaging validation and matched the corresponding stripped library byte for byte. APK SHA-256 values are `7605620af3672d8c38f8b58e616f25406e98881f76d713208efb0d8474e17ce9` and `4bc9802b0374155e28e3f378a9aca487107627499bb46f4653cca8f35d3fe830` respectively. The standard support debug APK was restored afterwards.
+
+Both final builds reproduced the 22 and 35 bridge segments on the two tapers. The [control data](v6-taper-controls.json) identifies the final engines as `combined` and `labels`. Benchy had 240 layers on both builds. The time estimates were 2,427 seconds for combined Snapmaker and 2,123 for mainline, compared with 2,166 shipped. These estimates do not establish physical print speed or quality. Keep the shipped binary as the default pending review of the deposition changes and controlled print validation.
+
 ## Follow-up regression run
 
 The original Snapmaker 2.4.3 feature build passed 602 of 612 independent tests with no skips. Three failures affected Buzz plates 8 and 9. Seven affected ColorMix body, top-surface and ironing extrusion. The [trace patch](patches/painted-mix-243-trace.patch) was used for diagnosis only.
