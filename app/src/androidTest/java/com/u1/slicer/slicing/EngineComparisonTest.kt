@@ -45,6 +45,7 @@ class EngineComparisonTest {
             val controls = MessageDigest.getInstance("SHA-256")
             val movement = MessageDigest.getInstance("SHA-256")
             val featureCounts = sortedMapOf<String, Int>()
+            val paths = if (name.endsWith(".stl")) FixturePaths() else null
             val controlCounts = sortedMapOf<String, Int>()
             val lastFan = mutableMapOf<String, String>()
             val fanChanges = mutableListOf<String>()
@@ -61,6 +62,7 @@ class EngineComparisonTest {
                 }
                 val command = line.substringBefore(';').trim()
                 if (command.isNotEmpty()) {
+                    paths?.accept(command, feature)
                     val bytes = (command + "\n").toByteArray()
                     commands.update(bytes)
                     val opcode = command.substringBefore(' ')
@@ -104,6 +106,8 @@ class EngineComparisonTest {
                 .put("commands", commands.digest().joinToString("") { "%02x".format(it) })
                 .put("nonMotion", controls.digest().joinToString("") { "%02x".format(it) })
             Log.i("V6EngineComparison", summary.toString())
+            if (paths != null) Log.i("V6FixturePaths", JSONObject().put("fixture", name).put("engine", lib.getCoreVersion())
+                .put("paths", paths.report()).toString())
             return summary
         } finally {
             lib.clearModel()

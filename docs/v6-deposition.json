@@ -1,0 +1,332 @@
+{
+  "shipped": {
+    "librarySha256": "ef51826082b6e46ea94fb368e25e874312b3dfc1804623f461b082fce096fd0e",
+    "fixtures": {
+      "3DBenchy.stl": {
+        "engine": "Snapmaker Orca 2.2.4 (Android ARM64)",
+        "paths": {
+          "Bottom surface": {
+            "segments": 333,
+            "arcs": 0,
+            "xyMm": 499.13,
+            "filamentMm": 19.25
+          },
+          "Bridge": {
+            "segments": 343,
+            "arcs": 0,
+            "xyMm": 1459.35,
+            "filamentMm": 49.4
+          },
+          "Inner wall": {
+            "segments": 36180,
+            "arcs": 0,
+            "xyMm": 29935.58,
+            "filamentMm": 1165.27
+          },
+          "Internal Bridge": {
+            "segments": 917,
+            "arcs": 0,
+            "xyMm": 3103.7,
+            "filamentMm": 162.15
+          },
+          "Internal solid infill": {
+            "segments": 19098,
+            "arcs": 0,
+            "xyMm": 25533.33,
+            "filamentMm": 869.3
+          },
+          "Outer wall": {
+            "segments": 27771,
+            "arcs": 0,
+            "xyMm": 32410.18,
+            "filamentMm": 1018.32
+          },
+          "Overhang wall": {
+            "segments": 252,
+            "arcs": 0,
+            "xyMm": 183.67,
+            "filamentMm": 5.85
+          },
+          "Sparse infill": {
+            "segments": 24854,
+            "arcs": 0,
+            "xyMm": 15859.39,
+            "filamentMm": 536.82
+          },
+          "Top surface": {
+            "segments": 743,
+            "arcs": 0,
+            "xyMm": 3631.33,
+            "filamentMm": 115.11
+          }
+        }
+      },
+      "tetrahedron.stl": {
+        "engine": "Snapmaker Orca 2.2.4 (Android ARM64)",
+        "paths": {
+          "Bottom surface": {
+            "segments": 37,
+            "arcs": 0,
+            "xyMm": 52.08,
+            "filamentMm": 2.05
+          },
+          "Inner wall": {
+            "segments": 124,
+            "arcs": 0,
+            "xyMm": 522.77,
+            "filamentMm": 17.92
+          },
+          "Internal Bridge": {
+            "segments": 22,
+            "arcs": 0,
+            "xyMm": 42.6,
+            "filamentMm": 2.23
+          },
+          "Internal solid infill": {
+            "segments": 337,
+            "arcs": 0,
+            "xyMm": 609.65,
+            "filamentMm": 21.51
+          },
+          "Outer wall": {
+            "segments": 148,
+            "arcs": 0,
+            "xyMm": 731.19,
+            "filamentMm": 23.19
+          },
+          "Sparse infill": {
+            "segments": 11,
+            "arcs": 0,
+            "xyMm": 8.44,
+            "filamentMm": 0.29
+          }
+        }
+      }
+    }
+  },
+  "candidate": {
+    "librarySha256": "f27c08f5c6c685ee32dfaa8b877c3dfdf4469010b850e9fd1af383fd6fbcf9a9",
+    "fixtures": {
+      "3DBenchy.stl": {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "moves": 163449,
+        "seconds": 2408,
+        "motion": "d4c5e7bc39709cd1295635e773f385488b16b8fd54ab766cd05624ad0324e6a2",
+        "commands": "88b147380d67de3975c4f05eac4c99a384f3634d89bdeae2e655ee12cc4bfddf",
+        "paths": {
+          "Bottom surface": {
+            "segments": 333,
+            "arcs": 0,
+            "xyMm": 499.13,
+            "filamentMm": 19.25
+          },
+          "Bridge": {
+            "segments": 447,
+            "arcs": 0,
+            "xyMm": 1303.34,
+            "filamentMm": 44.12
+          },
+          "Inner wall": {
+            "segments": 38990,
+            "arcs": 0,
+            "xyMm": 29935.58,
+            "filamentMm": 1165.27
+          },
+          "Internal Bridge": {
+            "segments": 898,
+            "arcs": 0,
+            "xyMm": 3071.47,
+            "filamentMm": 160.47
+          },
+          "Internal solid infill": {
+            "segments": 17543,
+            "arcs": 0,
+            "xyMm": 25070.57,
+            "filamentMm": 853.52
+          },
+          "Outer wall": {
+            "segments": 34102,
+            "arcs": 0,
+            "xyMm": 32410.18,
+            "filamentMm": 1018.33
+          },
+          "Overhang wall": {
+            "segments": 280,
+            "arcs": 0,
+            "xyMm": 183.67,
+            "filamentMm": 5.85
+          },
+          "Sparse infill": {
+            "segments": 24922,
+            "arcs": 0,
+            "xyMm": 15904.8,
+            "filamentMm": 538.36
+          },
+          "Top surface": {
+            "segments": 737,
+            "arcs": 0,
+            "xyMm": 3783.14,
+            "filamentMm": 119.99
+          }
+        }
+      },
+      "tetrahedron.stl": {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "moves": 1241,
+        "seconds": 104,
+        "motion": "cafba5c688698e823ae547eecf7ee9460d3ea58f72a2d713142d8774b9a19ad1",
+        "commands": "1682d0ea7cef4b025dffb30924cdefb172362c095c44346516aa2a9cb5316838",
+        "paths": {
+          "Bottom surface": {
+            "segments": 37,
+            "arcs": 0,
+            "xyMm": 52.08,
+            "filamentMm": 2.05
+          },
+          "Inner wall": {
+            "segments": 124,
+            "arcs": 0,
+            "xyMm": 522.77,
+            "filamentMm": 17.92
+          },
+          "Internal solid infill": {
+            "segments": 216,
+            "arcs": 0,
+            "xyMm": 476.95,
+            "filamentMm": 17.34
+          },
+          "Outer wall": {
+            "segments": 148,
+            "arcs": 0,
+            "xyMm": 731.19,
+            "filamentMm": 23.19
+          },
+          "Sparse infill": {
+            "segments": 65,
+            "arcs": 0,
+            "xyMm": 45.66,
+            "filamentMm": 1.55
+          }
+        }
+      }
+    }
+  },
+  "oldOverlapThresholds": {
+    "librarySha256": "b2946656059bdd86d091dc00edf11008a352981b87060f0e25ef1c9030a6f824",
+    "fixtures": {
+      "3DBenchy.stl": {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "moves": 150362,
+        "seconds": 2177,
+        "motion": "f76a2c20598ebe2da5a4fde1d5dedd19fe3e0209e0f1972b6f70baa32ce1682b",
+        "commands": "1c9eaeae8a2457ed82a6e6cc67463739362f043d4ebe20bd4e87a72b5988182f",
+        "paths": {
+          "Bottom surface": {
+            "segments": 333,
+            "arcs": 0,
+            "xyMm": 499.13,
+            "filamentMm": 19.25
+          },
+          "Bridge": {
+            "segments": 447,
+            "arcs": 0,
+            "xyMm": 1303.34,
+            "filamentMm": 44.12
+          },
+          "Inner wall": {
+            "segments": 38095,
+            "arcs": 0,
+            "xyMm": 29935.58,
+            "filamentMm": 1165.27
+          },
+          "Internal Bridge": {
+            "segments": 898,
+            "arcs": 0,
+            "xyMm": 3071.47,
+            "filamentMm": 160.47
+          },
+          "Internal solid infill": {
+            "segments": 17543,
+            "arcs": 0,
+            "xyMm": 25070.57,
+            "filamentMm": 853.52
+          },
+          "Outer wall": {
+            "segments": 31017,
+            "arcs": 0,
+            "xyMm": 32410.18,
+            "filamentMm": 1018.33
+          },
+          "Overhang wall": {
+            "segments": 276,
+            "arcs": 0,
+            "xyMm": 183.67,
+            "filamentMm": 5.85
+          },
+          "Sparse infill": {
+            "segments": 24922,
+            "arcs": 0,
+            "xyMm": 15904.8,
+            "filamentMm": 538.36
+          },
+          "Top surface": {
+            "segments": 737,
+            "arcs": 0,
+            "xyMm": 3783.14,
+            "filamentMm": 119.99
+          }
+        }
+      }
+    }
+  },
+  "lateSolidConversion": {
+    "librarySha256": "9af2f865d46e21743083f7a5872d0d72039a46321cd1f97eae646dd1fd38cea7",
+    "fixtures": {
+      "tetrahedron.stl": {
+        "engine": "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "moves": 1328,
+        "seconds": 108,
+        "motion": "5b10659967c6718f3929da119397667fb40bb4ea67788ef5668c703a7c3f0b9e",
+        "commands": "ac097e5a1ad865b88235c110ebea01859593786de73bab150d690bdc26d36901",
+        "paths": {
+          "Bottom surface": {
+            "segments": 37,
+            "arcs": 0,
+            "xyMm": 52.08,
+            "filamentMm": 2.05
+          },
+          "Inner wall": {
+            "segments": 124,
+            "arcs": 0,
+            "xyMm": 522.77,
+            "filamentMm": 17.92
+          },
+          "Internal Bridge": {
+            "segments": 22,
+            "arcs": 0,
+            "xyMm": 42.6,
+            "filamentMm": 2.23
+          },
+          "Internal solid infill": {
+            "segments": 285,
+            "arcs": 0,
+            "xyMm": 604.91,
+            "filamentMm": 21.33
+          },
+          "Outer wall": {
+            "segments": 148,
+            "arcs": 0,
+            "xyMm": 731.19,
+            "filamentMm": 23.19
+          },
+          "Sparse infill": {
+            "segments": 11,
+            "arcs": 0,
+            "xyMm": 8.44,
+            "filamentMm": 0.29
+          }
+        }
+      }
+    }
+  }
+}

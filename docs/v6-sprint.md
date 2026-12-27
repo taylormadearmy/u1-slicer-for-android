@@ -1,5 +1,7 @@
 # v6 development checkpoint
 
+See the [follow-up Pixel tests and feature builds](v6-engine-experiments.md) for the newer local APKs, overhang and bridge experiments, infill, support advice and Smart Paint depth.
+
 Integration branch `sprint/v6-integration` starts at `95ed8c0e`. The original checkout contains unrelated in-progress Bambu TLS work, README edits and a preset validation note. Keep these out of sprint commits. Builds here include those local changes.
 
 ## Scope

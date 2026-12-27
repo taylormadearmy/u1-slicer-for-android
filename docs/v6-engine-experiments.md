@@ -1,0 +1,43 @@
+# Pixel 9a engine comparison and feature builds
+
+The default build still uses the original JNI library. The 2.4.3 build is for testing. Both use the same app ID and include unrelated local Bambu work present in the checkout. Neither diagnostic change below is enabled in either build.
+
+## Controlled comparisons
+
+The [source investigation](v6-engine-source-deltas.md) suggested two independent tests. The [measurements](v6-deposition.json) identify each stripped library by SHA-256 because the diagnostic variants report the same runtime version as the candidate. The dirty version string identifies the isolated native checkout, where the integration bridge was copied for compilation. The fork remains at `9a908c5de99b`.
+
+Run `EngineComparisonTest#benchy` and `#tetrahedron` on each build. Capture JSON from `V6EngineComparison` and `V6FixturePaths`. The latter counts positive relative E moves with XY travel under the most recent feature comment. Length is projected onto XY. It excludes stationary unretractions and travel, and accounts for I/J arcs. The two STL fixtures use absolute metric XY and relative E. The raw multipart fixture is outside this parser's scope.
+
+### Overhang slowdown
+
+In a diagnostic copy of `libslic3r/GCode.cpp`, replace only the overlap levels 100/90/75/50/25/0 with 90/75/50/25/13/0. Keep all speed settings and other code unchanged. Relink with NDK 26 Release and rerun Benchy.
+
+| Benchy | Shipped | 2.4.3 | 2.4.3 with old thresholds |
+|---|---:|---:|---:|
+| Motion commands | 143,778 | 163,449 | 150,362 |
+| Inner wall extrusion segments | 36,180 | 38,990 | 38,095 |
+| Outer wall extrusion segments | 27,771 | 34,102 | 31,017 |
+| Inner wall XY mm | 29,935.58 | 29,935.58 | 29,935.58 |
+| Outer wall XY mm | 32,410.18 | 32,410.18 | 32,410.18 |
+| Estimated print seconds | 2,166 | 2,408 | 2,177 |
+
+The threshold change accounts for 231 of the 242 additional estimated seconds. Inner and outer wall filament combined differs by only 0.01 mm. Equal lengths do not establish identical spatial paths or print quality. Retain the upstream table pending overhang quality evaluation.
+
+### Small-region conversion
+
+In a separate diagnostic copy of `libslic3r/LayerRegion.cpp`, move the small-region conversion block from `prepare_fill_surfaces` to immediately after the active external surface branch assigns `std::move(new_surfaces)` to the region. Read spiral mode from the print config there. Keep the original area threshold and density condition. Run the tetrahedron with the candidate overlap table.
+
+| Tetrahedron XY mm | Shipped | 2.4.3 | 2.4.3 with late conversion |
+|---|---:|---:|---:|
+| Internal bridge | 42.60 | 0 | 42.60 |
+| Internal solid infill | 609.65 | 476.95 | 604.91 |
+| Sparse infill | 8.44 | 45.66 | 8.44 |
+
+All 22 internal bridge segments return. The solid path remains 4.74 mm shorter and total motion commands rise from 1,276 shipped to 1,328 in this experiment. A production change would need area-threshold, multi-region, spiral and 100% density cases, plus inspection for unsupported spans. This test alone cannot establish which treatment prints better.
+
+## Feature checks
+
+- With features merged, both STL command hashes matched the [earlier candidate](v6-engine-candidate.json) exactly at default settings.
+- The U1 badge used layer 14 on top and layer 0 on the bottom at depths 0/1. At 4/3 the tools extruded on layers 11–14 and 0–2. The same test verified ColorMix top extrusion. Depth is project-specific and available only on U1 with 2.4.3.
+- All 12 patterns passed raw STL and embedded 3MF checks on the candidate. Each check requires both the selected pattern in the G-code configuration and deposited sparse infill. The legacy raw STL bridge only supports five choices. Global pickers use that smaller set on the shipped engine.
+- Prepare advises on Lightning support bases and explicit mixed support and interface materials. Corrections change persistent overrides and are never applied automatically. An intentional separate interface material can be left as selected.
