@@ -1,28 +1,25 @@
 # Orca 2.5.4 Android source port
 
-This private experiment starts from [OrcaSlicer v2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/tree/74449c731fb5ebcbb13dd950aa2016feef83a76c). It covers the first headless source changes in the [feasibility study](orca-mainline-feasibility.md). Compilation, linking and runtime parity remain unverified. The production gitlink, native library and catalogue stay unchanged.
+This private experiment starts from [OrcaSlicer v2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/tree/74449c731fb5ebcbb13dd950aa2016feef83a76c). It covers the first headless source changes in the [feasibility study](orca-mainline-feasibility.md). The ARM64 pilot compiles, links and passes APK packaging checks. Multi-tool parity remains open. The production gitlink, native library and catalogue stay unchanged.
 
 ## Inputs and handoff
 
 | Input | Identity |
 | --- | --- |
-| Android host inspected | `7a50ba489e8cefbabd584bcc332c37c917f2623a` |
+| Android host inspected | `64eddd4642913dff13297c74bd4f380a7c369ea6` |
 | Upstream base | `74449c731fb5ebcbb13dd950aa2016feef83a76c`, cached E4 ref `refs/e4/mainline`, root `version.inc` reports 2.5.4 |
 | Reference Android delta | Snapmaker `4e2cec3ab81a332c18b27d05e69ddbc63438189a` through `9a908c5de99bfe55efbbd9bdc261f1b32ab0b0fe` in E4, reviewed as a behavioral reference only |
-| Local branch | `android-v6-254` at `e9f91c52df77940e9986e557a50d648ac21060a7` |
-| Result tree | `26f8723ca8af6b956782fc9cef15db1149dc3125` |
-| Incremental bundle SHA-256 | `be26dddd821fc8a63cdb3cb6a481cbf97cc7c52726f1611d8f8044b353756e76` |
-
-The originating worktree is `C:\Users\kevin\.t3\worktrees\u1-slicer-for-android\t3-429bea7c-412a2ef772856c7a`. Its ignored `app/.cxx/mainline/` directory contains the independent checkout at `cpp/orcaslicer` and the private bundle `android-v6-254.bundle`. The checkout fetched objects locally with no persistent alternate or remote. Preserve the bundle before disposing of the worktree. The host commit alone does not contain the engine changes.
+| Local branch | `android-v6-254` at `a68de3fd55075b6b91ae1fdfd2732901cfb2a76a` |
+| Result tree | `158a7a34f5d065aba8d97369935c5e53e733df35` |
+| Incremental bundle SHA-256 | `40dabed4081ae8ce124f0d5c7caac28b6868dc956f9d1676cf153dd96e5e6618` |
 
 ## Replay
 
-Run in Git Bash with the supplied bundle at the indicated path and a **fresh** target directory. The only prerequisite commit is the upstream base. The original checkout used the local E4 cache of the tag.
+The [Android patch](patches/mainline-254-android.patch) reproduces the compiled source tree from upstream without access to the private fork. Verified with a separate Git index. Run from the Android repository in Git Bash with a fresh target directory.
 
 ```bash
 set -eu
-bundle="$PWD/app/.cxx/mainline/android-v6-254.bundle"
-echo "be26dddd821fc8a63cdb3cb6a481cbf97cc7c52726f1611d8f8044b353756e76  $bundle" | sha256sum -c -
+patch="$PWD/docs/patches/mainline-254-android.patch"
 base=74449c731fb5ebcbb13dd950aa2016feef83a76c
 target=app/.cxx/mainline/cpp/orcaslicer
 test ! -e "$target"
@@ -32,15 +29,14 @@ git config core.longpaths true
 git config core.autocrlf false
 git fetch --depth=1 --no-tags https://github.com/OrcaSlicer/OrcaSlicer.git refs/tags/v2.5.4
 test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$base"
-git bundle verify "$bundle"
-git fetch "$bundle" refs/heads/android-v6-254:refs/heads/android-v6-254
-git switch android-v6-254
-test "$(git rev-parse HEAD)" = e9f91c52df77940e9986e557a50d648ac21060a7
-test "$(git rev-parse 'HEAD^{tree}')" = 26f8723ca8af6b956782fc9cef15db1149dc3125
-git diff --check "$base" HEAD
+git switch --detach "$base"
+git apply --index "$patch"
+test "$(git write-tree)" = 158a7a34f5d065aba8d97369935c5e53e733df35
+git diff --cached --check
+git commit -m "Apply Android headless pilot to Orca 2.5.4"
 ```
 
-Verified the bundle against E4, fetched it into a separate bare repository with E4 objects available, and checked six commits, the result tree and a clean whitespace diff. No native build or device tests ran here.
+This creates a local commit with its own identity. To restore exact historical provenance instead, verify the SHA-256 above and fetch branch `android-v6-254` from the local incremental bundle `app/.cxx/v6-mainline/android-v6-254-pilot.bundle` into the upstream checkout before applying any changes. The bundle already includes the patch.
 
 ## Patch ledger
 
@@ -52,10 +48,21 @@ Verified the bundle against E4, fetched it into a separate bare repository with 
 | `4ad8601f` | Register the Android authored-profile string option. | Check embedded profile precedence, unmarked files and the scoped legacy fallback in the bridge. |
 | `02594f89` | Initialize geometry and fake tower metadata, bound estimated-time formatting and report tree support range failures without negating the minimum coordinate. | Stage host `cpp/src/sapil_diagnostics.h` and its `cpp/include/sapil.h` beside the checkout and link diagnostics. Check bounds and time comments. |
 | `e9f91c52` | Keep owned polygons on the no-libnoise Android path. Skip incompatible legacy fuzzy calls and retain layer context on perimeter failures while propagating cancellation. | Keep the host no-op grouping stub. Fuzzy skin remains unavailable. Test classic, Arachne, thin walls and cancellation. |
+| `dd558030` | Make the negative build-volume sentinel signed on ARM64. | Check out-of-bounds handling. |
+| `f37476a8` | Build flush colour conversion without desktop wxColour serialization. | Verify colour conversions before enabling multi-tool work. |
+| `92f850de` | Use the host diagnostic header via the include path. | Verify generated runtime identity. |
+| `a68de3fd` | Build the texture metadata codec without desktop texture baking. | Texture baking remains unavailable. |
+
+## Android build
+
+Use the project's NDK 26.1.10909125 Release configuration with Android API 26, ARM64, static libc++, and Ninja `-j1`. Use a fresh build directory and pass `-DORCA_MAINLINE_DIR=<absolute patched checkout>` and `-DORCA_MAINLINE_CGAL_INCLUDE=<absolute CGAL-6.2.1/include>`. The CGAL archive used here has SHA-256 `eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe`. Keep the normal Android dependencies in the host tree.
+
+Strip with NDK llvm-strip `--strip-unneeded` into `app/.cxx/v6-mainline/apk/jniLibs/arm64-v8a/libprusaslicer-jni.so`. Build with `./gradlew --init-script scripts/v6-candidate.gradle -Pv6Mainline=true assembleDebug assembleDebugAndroidTest`. The script disables release variants. Use the same flags for connected tests on the dedicated test phone. The debug APK shares the app ID with standard builds.
+
+The pilot built with Clang 17.0.2 has 65 JNI exports and 28,923,464 stripped bytes. Its SHA-256 is `c395f1ea4d8942a190b8f5c1136ddc58abc3853542ee2a7ed3bdb4767cd5fadb`. The library inside the APK matched byte for byte. The APK passed 16 KB LOAD and RELRO checks, dependency checks and extraction manifest validation. Local Android changes were present, so expect a dirty runtime label. The pilot rejects multi-tool, wipe tower and ColorMix jobs and checks the resulting tool plan before processing.
 
 ## Outstanding work
 
-* Reconcile host CMake sources, dependencies, generated headers, stubs and JNI with this tree. Verify NDK 26 ARM64 Release and link before attempting parity tests.
 * Mainline already initializes instance and object IDs and checks empty painted polygons. Its Clipper2 path needs independent finite and overflow tests. The Clipper1 arithmetic patches do not apply.
 * Leave ColorMix, H2C folding and tower behavior for coordinated tool planning and segmentation work. Mainline's slot arrays require a physical versus virtual ID decision before folding states 5–8.
 * The donor F71 override emits Klipper object definitions for every Android flavor. Mainline still dispatches by flavor here. Verify the U1 fallback with no embedded profile and retain generic Marlin and Bambu behavior before choosing a target-specific override.

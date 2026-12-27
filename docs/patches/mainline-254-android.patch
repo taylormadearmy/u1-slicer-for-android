@@ -1,0 +1,491 @@
+diff --git a/src/libslic3r/BuildVolume.hpp b/src/libslic3r/BuildVolume.hpp
+index 9c48363c..8d49a7b1 100644
+--- a/src/libslic3r/BuildVolume.hpp
++++ b/src/libslic3r/BuildVolume.hpp
+@@ -16,7 +16,7 @@
+ namespace Slic3r {
+ 
+ struct GCodeProcessorResult;
+-enum class BuildVolume_Type : char {
++enum class BuildVolume_Type : signed char {
+   // Not set yet or undefined.
+   Invalid = -1,
+   // Rectangular print bed. Most common, cheap to work with.
+diff --git a/src/libslic3r/Format/bbs_3mf.cpp b/src/libslic3r/Format/bbs_3mf.cpp
+index ffc42ad0..200f7c75 100644
+--- a/src/libslic3r/Format/bbs_3mf.cpp
++++ b/src/libslic3r/Format/bbs_3mf.cpp
+@@ -91,7 +91,9 @@
+ #include <boost/property_tree/ptree.hpp>
+ #include <boost/property_tree/xml_parser.hpp>
+ #include <boost/foreach.hpp>
++#ifndef __ANDROID__
+ #include <openssl/md5.h>
++#endif
+ #include <string>
+ #include <vector>
+ #include <utility>
+@@ -6800,6 +6802,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
+             for (int i = 0; i < plate_data_list.size(); i++) {
+                 PlateData *plate_data = plate_data_list[i];
+                 if (!plate_data->gcode_file.empty() && plate_data->is_sliced_valid && boost::filesystem::exists(plate_data->gcode_file)) {
++#ifdef __ANDROID__
++                    if (!bbl_calc_md5(plate_data->gcode_file, plate_data->gcode_file_md5))
++                        return false;
++#else
+                     unsigned char digest[16];
+                     MD5_CTX       ctx;
+                     MD5_Init(&ctx);
+@@ -6817,6 +6823,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
+                     char md5_str[33];
+                     for (int j = 0; j < 16; j++) { sprintf(&md5_str[j * 2], "%02X", (unsigned int) digest[j]); }
+                     plate_data->gcode_file_md5 = std::string(md5_str);
++#endif
+                     std::string target_file    = (boost::format("Metadata/plate_%1%.gcode.md5") % (plate_data->plate_index + 1)).str();
+                     if (!mz_zip_writer_add_mem(&archive, target_file.c_str(), (const void *) plate_data->gcode_file_md5.c_str(), plate_data->gcode_file_md5.length(),
+                                                MZ_DEFAULT_COMPRESSION)) {
+diff --git a/src/libslic3r/GCode/GCodeProcessor.cpp b/src/libslic3r/GCode/GCodeProcessor.cpp
+index 45ee49f6..06c1fc14 100644
+--- a/src/libslic3r/GCode/GCodeProcessor.cpp
++++ b/src/libslic3r/GCode/GCodeProcessor.cpp
+@@ -1300,14 +1300,14 @@ void GCodeProcessor::run_post_process()
+                     const TimeMachine&                  machine = m_time_processor.machines[i];
+                     PrintEstimatedStatistics::ETimeMode mode    = static_cast<PrintEstimatedStatistics::ETimeMode>(i);
+                     if (mode == PrintEstimatedStatistics::ETimeMode::Normal || machine.enabled) {
+-                        char buf[128];
++                        char buf[256];
+                         if (!s_IsBBLPrinter)
+                             // Orca: compatibility with klipper_estimator
+-                            sprintf(buf, "; estimated printing time (%s mode) = %s\n",
++                            snprintf(buf, sizeof(buf), "; estimated printing time (%s mode) = %s\n",
+                                     (mode == PrintEstimatedStatistics::ETimeMode::Normal) ? "normal" : "silent",
+                                     get_time_dhms(machine.time).c_str());
+                         else {
+-                            sprintf(buf, "; model printing time: %s; total estimated time: %s\n",
++                            snprintf(buf, sizeof(buf), "; model printing time: %s; total estimated time: %s\n",
+                                     get_time_dhms(machine.time - machine.prepare_time).c_str(), get_time_dhms(machine.time).c_str());
+                         }
+                         export_line.append_line(buf);
+@@ -1317,8 +1317,8 @@ void GCodeProcessor::run_post_process()
+                     const TimeMachine&                  machine = m_time_processor.machines[i];
+                     PrintEstimatedStatistics::ETimeMode mode    = static_cast<PrintEstimatedStatistics::ETimeMode>(i);
+                     if (mode == PrintEstimatedStatistics::ETimeMode::Normal || machine.enabled) {
+-                        char buf[128];
+-                        sprintf(buf, "; estimated first layer printing time (%s mode) = %s\n",
++                        char buf[256];
++                        snprintf(buf, sizeof(buf), "; estimated first layer printing time (%s mode) = %s\n",
+                                 (mode == PrintEstimatedStatistics::ETimeMode::Normal) ? "normal" : "silent",
+                                 get_time_dhms(machine.first_layer_time).c_str());
+                         export_line.append_line(buf);
+diff --git a/src/libslic3r/Model.cpp b/src/libslic3r/Model.cpp
+index c67a5d2d..d45f4722 100644
+--- a/src/libslic3r/Model.cpp
++++ b/src/libslic3r/Model.cpp
+@@ -246,6 +246,9 @@ Model Model::read_from_step(const std::string&
+                             double                                                  angle_deflection,
+                             bool                                                   is_split_compound)
+ {
++#ifdef __ANDROID__
++    throw Slic3r::RuntimeError("STEP import requires OpenCASCADE and is unavailable on Android.");
++#else
+     Model model;
+     bool result = false;
+     bool is_cb_cancel = false;
+@@ -289,6 +292,7 @@ _finished:
+         model.add_default_instances();
+ 
+     return model;
++#endif
+ }
+ 
+ // BBS: add part plate related logic
+@@ -438,6 +442,7 @@ Model Model::read_from_file(const std::string&
+             }
+         }
+     }
++#ifndef __ANDROID__
+     else if (boost::algorithm::iends_with(input_file, ".glb") ||
+              boost::algorithm::iends_with(input_file, ".gltf") ||
+              boost::algorithm::iends_with(input_file, ".fbx")) {
+@@ -455,12 +460,15 @@ Model Model::read_from_file(const std::string&
+             message = _L("The file format is incompatible and cannot be parsed.");
+         }
+     }
++#endif
+     else if (boost::algorithm::iends_with(input_file, ".svg"))
+         result = load_svg(input_file.c_str(), &model, message);
+     //BBS: remove the old .amf.xml files
+     //else if (boost::algorithm::iends_with(input_file, ".amf") || boost::algorithm::iends_with(input_file, ".amf.xml"))
++#ifndef __ANDROID__
+     else if (boost::algorithm::iends_with(input_file, ".drc"))
+         result = load_drc(input_file.c_str(), &model);
++#endif
+     else if (boost::algorithm::iends_with(input_file, ".amf"))
+         //BBS: is_xxx is used for is_inches when load amf
+         result = load_amf(input_file.c_str(), config, config_substitutions, &model, is_xxx);
+@@ -2223,7 +2231,11 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
+     std::vector<Transform3d> all_transfos;
+     std::vector<std::pair<int, int>> volume_mesh_counts;
+     all_meshes.reserve(this->volumes.size() * 5);
++#ifdef __ANDROID__
++    const bool is_multi_volume_object = parts_count() > 1;
++#else
+     bool is_multi_volume_object = (this->volumes.size() > 1);
++#endif
+     std::optional<TriangleSelector::SavedPainting> saved_painting;
+ 
+     for (int volume_idx = 0; volume_idx < this->volumes.size(); volume_idx++) {
+@@ -2262,8 +2274,10 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
+         }
+     }
+ 
++#ifndef __ANDROID__
+     FaceDetector face_detector(all_meshes, all_transfos, 1.0);
+     face_detector.detect_exterior_face();
++#endif
+ 
+     int volume_mesh_begin = 0;
+     for (int i = 0; i < volume_mesh_counts.size(); i++) {
+@@ -2338,6 +2352,20 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
+                 model_instance->set_offset_to_assembly(new_vol->get_offset());
+             }
+ 
++#ifdef __ANDROID__
++            // Compare in object space before moving the part origin into the instances.
++            if (this->volumes.size() > volume_mesh_counts.size()) {
++                const auto bounds = new_vol->mesh().transformed_bounding_box(new_vol->get_matrix());
++                for (const ModelVolume* modifier : this->volumes) {
++                    if (modifier->type() == ModelVolumeType::MODEL_PART ||
++                        !bounds.intersects(modifier->mesh().transformed_bounding_box(modifier->get_matrix())))
++                        continue;
++                    ModelVolume* copy = new_object->add_volume(*modifier);
++                    copy->set_offset(copy->get_offset() - new_vol->get_offset());
++                    copy->source = ModelVolume::Source();
++                }
++            }
++#endif
+             new_vol->set_offset(Vec3d::Zero());
+             // reset the source to disable reload from disk
+             new_vol->source = ModelVolume::Source();
+diff --git a/src/libslic3r/PerimeterGenerator.cpp b/src/libslic3r/PerimeterGenerator.cpp
+index fae9019c..bb9d5c52 100644
+--- a/src/libslic3r/PerimeterGenerator.cpp
++++ b/src/libslic3r/PerimeterGenerator.cpp
+@@ -176,8 +176,13 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
+             extrusion_width = perimeter_generator.perimeter_flow.width();
+         }
+ 
++#ifdef __ANDROID__
++        // libnoise is excluded. The legacy void stub cannot return a Polygon.
++        const Polygon& polygon = loop.polygon;
++#else
+         // Apply fuzzy skin if it is enabled for at least some part of the polygon.
+         const Polygon polygon = apply_fuzzy_skin(loop.polygon, perimeter_generator, loop.depth, loop.is_contour);
++#endif
+ 
+         ExtrusionPaths paths;
+         if (perimeter_generator.config->detect_overhang_wall && perimeter_generator.layer_id > perimeter_generator.object_config->raft_layers) {
+@@ -258,6 +263,7 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
+ 
+     // Append thin walls to the nearest-neighbor search (only for first iteration)
+     if (! thin_walls.empty()) {
++#ifndef __ANDROID__
+         // Orca: apply fuzzy skin to thin walls as well
+         for (auto& thin_wall : thin_walls) {
+             // First, we convert the ThickPolyline into Arachne::ExtrusionLine so we could reuse our existing fuzzy code
+@@ -273,6 +279,7 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
+             // Then convert the result back to ThickPolyline
+             thin_wall = Arachne::to_thick_polyline(el);
+         }
++#endif
+ 
+         variable_width(thin_walls, erExternalPerimeter, perimeter_generator.ext_perimeter_flow, coll.entities);
+         thin_walls.clear();
+@@ -421,7 +428,9 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
+         ExtrusionRole role = is_external ? erExternalPerimeter : erPerimeter;
+ 
+         const bool  is_contour = !extrusion->is_closed || pg_extrusion.is_contour;
++#ifndef __ANDROID__
+         apply_fuzzy_skin(extrusion, perimeter_generator, is_contour, extrusion->is_closed);
++#endif
+ 
+         ExtrusionPaths paths;
+         // detect overhanging/bridging perimeters
+diff --git a/src/libslic3r/Print.hpp b/src/libslic3r/Print.hpp
+index 59f40990..c75f0f64 100644
+--- a/src/libslic3r/Print.hpp
++++ b/src/libslic3r/Print.hpp
+@@ -662,8 +662,8 @@ private:
+     SupportNecessaryType is_support_necessary();
+ 
+     // XYZ in scaled coordinates
+-    Vec3crd									m_size;
+-    double                                  m_max_z;
++    Vec3crd									m_size = Vec3crd::Zero();
++    double                                  m_max_z = 0.0;
+     PrintObjectConfig                       m_config;
+     // Translation in Z + Rotation + Scaling / Mirroring.
+     Transform3d                             m_trafo = Transform3d::Identity();
+@@ -671,7 +671,7 @@ private:
+     std::vector<PrintInstance>              m_instances;
+     // The mesh is being centered before thrown to Clipper, so that the Clipper's fixed coordinates require less bits.
+     // This is the adjustment of the  the Object's coordinate system towards PrintObject's coordinate system.
+-    Point                                   m_center_offset;
++    Point                                   m_center_offset = Point(0, 0);
+ 
+     // Object split into layer ranges and regions with their associated configurations.
+     // Shared among PrintObjects created for the same ModelObject.
+@@ -753,16 +753,16 @@ private:
+ struct FakeWipeTower
+ {
+     // generate fake extrusion
+-    Vec2f pos;
+-    float width;
+-    float height;
+-    float layer_height;// Due to variable layer height, this parameter may be not right.
+-    float depth;
++    Vec2f pos = Vec2f::Zero();
++    float width = 0.f;
++    float height = 0.f;
++    float layer_height = 0.f;// Due to variable layer height, this parameter may be not right.
++    float depth = 0.f;
+     std::vector<std::pair<float, float>> z_and_depth_pairs;
+-    float brim_width;
+-    float rotation_angle;
+-    float cone_angle;
+-    Vec2d plate_origin;
++    float brim_width = 0.f;
++    float rotation_angle = 0.f;
++    float cone_angle = 0.f;
++    Vec2d plate_origin = Vec2d::Zero();
+     Vec2f rib_offset{0.f,0.f};
+     std::map<float , Polylines> outer_wall; //wipe tower's true outer wall and brim
+ 
+diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
+index d2c507b2..3f074335 100644
+--- a/src/libslic3r/PrintConfig.cpp
++++ b/src/libslic3r/PrintConfig.cpp
+@@ -7015,6 +7015,13 @@ void PrintConfigDef::init_fff_params()
+     def->mode = comAdvanced;
+     def->set_default_value(new ConfigOptionString(""));
+ 
++#ifdef __ANDROID__
++    def = this->add("snapmaker_authored_profile", coString);
++    def->label = L("Snapmaker authored profile");
++    def->mode = comDevelop;
++    def->set_default_value(new ConfigOptionString());
++#endif
++
+     def = this->add("machine_start_gcode", coString);
+     def->label = L("Start G-code");
+     def->tooltip = L("G-code added when starting a print.");
+diff --git a/src/libslic3r/PrintObject.cpp b/src/libslic3r/PrintObject.cpp
+index 04759e6a..5cff25fc 100644
+--- a/src/libslic3r/PrintObject.cpp
++++ b/src/libslic3r/PrintObject.cpp
+@@ -65,9 +65,11 @@
+ #include <optional>
+ #include <ratio>
+ #include <string>
++#include <stdexcept>
++// Let the Android serial wrapper establish the shared include guard first.
++#include <tbb/parallel_for.h>
+ #include <oneapi/tbb/blocked_range.h>
+ #include <oneapi/tbb/concurrent_vector.h>
+-#include <oneapi/tbb/parallel_for.h>
+ #include <string_view>
+ #include <tuple>
+ #include <unordered_set>
+@@ -76,7 +78,6 @@
+ #include <boost/log/trivial.hpp>
+ #include <Eigen/Core>
+ 
+-#include <tbb/parallel_for.h>
+ #include <tbb/parallel_invoke.h>
+ #include <tbb/spin_mutex.h>
+ #include <tbb/concurrent_unordered_set.h>
+@@ -614,7 +615,17 @@ void PrintObject::make_perimeters()
+         [this](const tbb::blocked_range<size_t>& range) {
+             for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                 m_print->throw_if_canceled();
++#ifdef __ANDROID__
++                try {
++                    m_layers[layer_idx]->make_perimeters();
++                } catch (const CanceledException&) {
++                    throw;
++                } catch (const std::exception& e) {
++                    throw std::runtime_error("layer " + std::to_string(layer_idx) + " make_perimeters: " + e.what());
++                }
++#else
+                 m_layers[layer_idx]->make_perimeters();
++#endif
+             }
+         }
+     );
+diff --git a/src/libslic3r/Support/TreeSupport3D.cpp b/src/libslic3r/Support/TreeSupport3D.cpp
+index e2bd31ea..4cc6ec4b 100644
+--- a/src/libslic3r/Support/TreeSupport3D.cpp
++++ b/src/libslic3r/Support/TreeSupport3D.cpp
+@@ -7,6 +7,9 @@
+ // CuraEngine is released under the terms of the AGPLv3 or higher.
+ 
+ #include "TreeSupport3D.hpp"
++#ifdef __ANDROID__
++#include "sapil_diagnostics.h"
++#endif
+ #include "AABBTreeIndirect.hpp"
+ #include "AABBTreeLines.hpp"
+ #include "BuildVolume.hpp"
+@@ -103,8 +106,12 @@ using namespace std::literals;
+ static inline void validate_range(const Point &pt)
+ {
+     static constexpr const int32_t hi = 65536 * 16384;
+-    if (pt.x() > hi || pt.y() > hi || -pt.x() > hi || -pt.y() > hi)
+-      throw RuntimeError("Coordinate outside allowed range");
++    if (pt.x() > hi || pt.y() > hi || pt.x() < -hi || pt.y() < -hi) {
++#ifdef __ANDROID__
++        sapil::diagnostics_note_clipper_point(pt.x(), pt.y(), "TreeSupport3D.validate_range");
++#endif
++        throw RuntimeError("Coordinate outside allowed range");
++    }
+ }
+ 
+ static inline void validate_range(const Points &points)
+diff --git a/src/libslic3r/TextureDisplacement.cpp b/src/libslic3r/TextureDisplacement.cpp
+index 074eb69d..0d9aca82 100644
+--- a/src/libslic3r/TextureDisplacement.cpp
++++ b/src/libslic3r/TextureDisplacement.cpp
+@@ -1,5 +1,10 @@
+ #include "TextureDisplacement.hpp"
+ 
++#ifdef __ANDROID__
++#include <algorithm>
++#include <nlohmann/json.hpp>
++namespace Slic3r {
++#else
+ #include <Eigen/Core>
+ #include <Eigen/Geometry>
+ #include <algorithm>
+@@ -5722,6 +5727,7 @@ indexed_triangle_set cut_mesh_at_steps(const indexed_triangle_set &mesh, const s
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
++#endif // Desktop displacement and baking
+ // Project persistence. See the declarations in TextureDisplacement.hpp for why this is JSON rather
+ // than the cereal stream next to them.
+ // ---------------------------------------------------------------------------------------------
+diff --git a/src/libslic3r/Thread.cpp b/src/libslic3r/Thread.cpp
+index 12978499..15071526 100644
+--- a/src/libslic3r/Thread.cpp
++++ b/src/libslic3r/Thread.cpp
+@@ -224,6 +224,12 @@ bool is_main_thread_active()
+ // Also it sets locale of the worker threads to "C" for the G-code generator to produce "." as a decimal separator.
+ void name_tbb_thread_pool_threads_set_locale()
+ {
++#ifdef __ANDROID__
++    // Serial parallel_for cannot rendezvous with the remaining workers.
++    static locale_t c_locale = newlocale(LC_ALL_MASK, "C", nullptr);
++    if (c_locale)
++        uselocale(c_locale);
++#else
+ 	static bool initialized = false;
+ 	if (initialized)
+ 		return;
+@@ -284,6 +290,7 @@ void name_tbb_thread_pool_threads_set_locale()
+ #endif
+     		}
+         });
++#endif
+ }
+ 
+ }
+diff --git a/src/libslic3r/Utils.hpp b/src/libslic3r/Utils.hpp
+index 290d7755..30e76366 100644
+--- a/src/libslic3r/Utils.hpp
++++ b/src/libslic3r/Utils.hpp
+@@ -31,7 +31,6 @@
+ #include <boost/date_time.hpp>
+ #include "boost/date_time/posix_time/ptime.hpp"
+ 
+-#include <openssl/md5.h>
+ #include <vector>
+ 
+ #include "libslic3r.h"
+diff --git a/src/libslic3r/utils.cpp b/src/libslic3r/utils.cpp
+index 617e5c2a..a2bb3e02 100644
+--- a/src/libslic3r/utils.cpp
++++ b/src/libslic3r/utils.cpp
+@@ -38,7 +38,12 @@
+ #include <cstdarg>
+ #include <iostream>
+ #include <map>
++#ifdef __ANDROID__
++#include <boost/uuid/detail/md5.hpp>
++#include <cstdio>
++#else
+ #include <openssl/md5.h>
++#endif
+ #include <set>
+ #include <stdio.h>
+ #include <cstdlib>
+@@ -1974,6 +1979,25 @@ bool makedir(const std::string path) {
+ 
+ bool bbl_calc_md5(std::string &filename, std::string &md5_out)
+ {
++#ifdef __ANDROID__
++    boost::nowide::ifstream input(filename, std::ios::binary);
++    if (!input)
++        return false;
++    boost::uuids::detail::md5 ctx;
++    std::string buffer(64 * 1024, 0);
++    while (input) {
++        input.read(buffer.data(), buffer.size());
++        if (input.gcount() > 0)
++            ctx.process_bytes(buffer.data(), static_cast<size_t>(input.gcount()));
++    }
++    if (input.bad() || !input.eof())
++        return false;
++    boost::uuids::detail::md5::digest_type words;
++    ctx.get_digest(words);
++    // Boost 1.84 returns four words in display order.
++    char md5_str[33];
++    std::snprintf(md5_str, sizeof(md5_str), "%08X%08X%08X%08X", words[0], words[1], words[2], words[3]);
++#else
+     unsigned char digest[16];
+     MD5_CTX       ctx;
+     MD5_Init(&ctx);
+@@ -1989,6 +2013,7 @@ bool bbl_calc_md5(std::string &filename, std::string &md5_out)
+     MD5_Final(digest, &ctx);
+     char md5_str[33];
+     for (int j = 0; j < 16; j++) { sprintf(&md5_str[j * 2], "%02X", (unsigned int) digest[j]); }
++#endif
+     md5_out = std::string(md5_str);
+     return true;
+ }
+diff --git a/src/slic3r/Utils/ColorSpaceConvert.cpp b/src/slic3r/Utils/ColorSpaceConvert.cpp
+index 63ebc6b7..8cea488e 100644
+--- a/src/slic3r/Utils/ColorSpaceConvert.cpp
++++ b/src/slic3r/Utils/ColorSpaceConvert.cpp
+@@ -8,7 +8,9 @@
+ #include <vector>
+ #include <boost/algorithm/string/split.hpp>
+ #include <boost/algorithm/string/classification.hpp>
++#ifndef __ANDROID__
+ #include <wx/colordlg.h>
++#endif
+ #include <cmath>
+ 
+ const static float param_13 = 1.0f / 3.0f;
+@@ -242,6 +244,7 @@ float DeltaE76(float l1, float a1, float b1, float l2, float a2, float b2)
+     return std::sqrt(std::pow((l1 - l2), 2) + std::pow((a1 - a2), 2) + std::pow((b1 - b2), 2));
+ }
+ 
++#ifndef __ANDROID__
+ std::string color_to_string(const wxColour &color)
+ {
+     std::string str = std::to_string(color.Red()) + "," + std::to_string(color.Green()) + "," + std::to_string(color.Blue()) + "," + std::to_string(color.Alpha());
+@@ -258,3 +261,4 @@ wxColour string_to_wxColor(const std::string &str)
+     }
+     return color;
+ };
++#endif

@@ -209,6 +209,10 @@ class B95Plate9PaintStateTest {
             val toolCounts = lines.mapNotNull {
                 toolRegex.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()
             }.groupingBy { it }.eachCount()
+            if (toolCounts.size < 2) {
+                lines.filter { it.trimStart().startsWith("T") || it.startsWith("; filament used") }
+                    .distinct().take(20).forEach { android.util.Log.i("B95", it) }
+            }
             android.util.Log.i(
                 "B95", "plate 9 slice: detectedColors=${plate9Info.detectedColors} " +
                     "colorMapping=${viewModel.colorMapping.value} toolCounts=$toolCounts"

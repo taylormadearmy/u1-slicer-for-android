@@ -1822,6 +1822,10 @@ class PreparePreviewViewModelTest {
             val toolCounts = lines.mapNotNull {
                 toolRegex.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()
             }.groupingBy { it }.eachCount()
+            if (toolCounts.size < 2) {
+                lines.filter { it.trimStart().startsWith("T") || it.startsWith("; filament used") }
+                    .distinct().take(20).forEach { android.util.Log.i("BuzzPlate8", it) }
+            }
             assertTrue(
                 "Buzz plate 8 must have at least 2 distinct tools in G-code, got $toolCounts",
                 toolCounts.size >= 2
