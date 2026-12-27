@@ -1,0 +1,16 @@
+gradle.beforeProject { p ->
+    if (p.path != ':app') return
+    def root = p.file('.cxx/v6-test')
+    p.layout.buildDirectory.set(new File(root, 'build'))
+    p.pluginManager.withPlugin('com.android.application') {
+        p.androidComponents.finalizeDsl { android ->
+            def candidate = new File(root, 'jniLibs')
+            if (!new File(candidate, 'arm64-v8a/libprusaslicer-jni.so').isFile()) {
+                throw new GradleException('Missing stripped candidate library')
+            }
+            android.sourceSets.main.jniLibs.setSrcDirs([candidate])
+            android.buildTypes.debug.versionNameSuffix = '-v6-engine-test'
+        }
+        p.androidComponents.beforeVariants(p.androidComponents.selector().withBuildType('release')) { it.enable = false }
+    }
+}

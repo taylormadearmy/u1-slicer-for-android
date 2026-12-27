@@ -19,7 +19,7 @@ class ProfileKeyCoverageTest {
         val source = nativeSource()
         val profileKeys = quotedStrings(blockFor(source, "static const char* profile_keys[]"))
         val applyConfig = blockFor(source, "static void applyConfigToPrusa(")
-        val writes = Regex("""dpc\.(?:set_key_value|set_deserialize)\(\s*"([^"]+)["]""")
+        val writes = Regex("""(?:dpc\.(?:set_key_value|set_deserialize)|setMotionDefault)\(\s*"([^"]+)["]""")
             .findAll(applyConfig)
             .map { it.groupValues[1] }
             .toSet()

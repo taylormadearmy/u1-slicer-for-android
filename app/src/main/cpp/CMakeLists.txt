@@ -1043,6 +1043,10 @@ if(SLICER_BACKEND STREQUAL "orca")
     )
 endif()
 
+# Snapmaker 2.4.3 moved the preset colour conversions into this translation unit.
+if(EXISTS "${LIBSLIC3R_DIR}/FilamentColorLibrary.cpp")
+    list(APPEND LIBSLIC3R_CORE_SOURCES "${LIBSLIC3R_DIR}/FilamentColorLibrary.cpp")
+endif()
 add_library(libslic3r STATIC ${LIBSLIC3R_CORE_SOURCES})
 
 target_compile_definitions(libslic3r PUBLIC

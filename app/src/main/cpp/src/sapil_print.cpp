@@ -552,22 +552,44 @@ static void applyConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const SliceConfi
     }
 
     // Speed (OrcaSlicer keys).
+    // Snapmaker 2.4.3 stores motion settings per extruder. Match the linked
+    // engine's schema while retaining scalar defaults for earlier forks.
+    const auto setMotionDefault = [&](const char* key, double value) {
+        using namespace Slic3r;
+        const auto* def = print_config_def.get(key);
+        if (!def) throw std::runtime_error(std::string("Unknown motion setting: ") + key);
+        const size_t count = std::max(1, config.extruder_count);
+        ConfigOption* option = nullptr;
+        switch (def->type) {
+        case coFloat: option = new ConfigOptionFloat(value); break;
+        case coFloats: option = new ConfigOptionFloats(count, value); break;
+        case coBool: option = new ConfigOptionBool(value != 0); break;
+        case coBools: option = new ConfigOptionBools(count, value != 0); break;
+        case coFloatOrPercent: option = new ConfigOptionFloatOrPercent(value, false); break;
+        case coFloatsOrPercents:
+            option = new ConfigOptionFloatsOrPercents(count, FloatOrPercent{value, false});
+            break;
+        default: throw std::runtime_error(std::string("Unexpected motion setting type: ") + key);
+        }
+        dpc.set_key_value(key, option);
+    };
+
     // outer_wall_speed is the primary speed control — set from the user's "print speed" setting.
     // All other speeds use profile values (applied from embedded config above) rather than
     // deriving them all from print_speed.  This gives the profile's per-feature tuning
     // (inner walls faster, infill faster, bridge slower) while still honouring the user's
     // overall speed preference via outer_wall_speed.
     // Fallback values here match standard_0.20mm.json and are used when no profile is embedded.
-    dpc.set_key_value("outer_wall_speed",          new Slic3r::ConfigOptionFloat(config.print_speed));
-    dpc.set_key_value("inner_wall_speed",          new Slic3r::ConfigOptionFloat(config.print_speed * 1.5));
-    dpc.set_key_value("sparse_infill_speed",       new Slic3r::ConfigOptionFloat(config.print_speed * 1.35));
-    dpc.set_key_value("internal_solid_infill_speed", new Slic3r::ConfigOptionFloat(config.print_speed * 1.25));
-    dpc.set_key_value("top_surface_speed",         new Slic3r::ConfigOptionFloat(config.print_speed));
-    dpc.set_key_value("bridge_speed",              new Slic3r::ConfigOptionFloat(50.0));
-    dpc.set_key_value("gap_infill_speed",          new Slic3r::ConfigOptionFloat(config.print_speed * 1.25));
-    dpc.set_key_value("travel_speed",              new Slic3r::ConfigOptionFloat(config.travel_speed));
-    dpc.set_key_value("initial_layer_speed",       new Slic3r::ConfigOptionFloat(config.first_layer_speed));
-    dpc.set_key_value("initial_layer_infill_speed",new Slic3r::ConfigOptionFloat(config.first_layer_speed * 2.1));
+    setMotionDefault("outer_wall_speed", config.print_speed);
+    setMotionDefault("inner_wall_speed", config.print_speed * 1.5);
+    setMotionDefault("sparse_infill_speed", config.print_speed * 1.35);
+    setMotionDefault("internal_solid_infill_speed", config.print_speed * 1.25);
+    setMotionDefault("top_surface_speed", config.print_speed);
+    setMotionDefault("bridge_speed", 50.0);
+    setMotionDefault("gap_infill_speed", config.print_speed * 1.25);
+    setMotionDefault("travel_speed", config.travel_speed);
+    setMotionDefault("initial_layer_speed", config.first_layer_speed);
+    setMotionDefault("initial_layer_infill_speed", config.first_layer_speed * 2.1);
 
     // Snapmaker U1 bed geometry — OrcaSlicer defaults to 200×200mm (Bambu A1).
     // Must always be set so the slicer knows the actual printable area.
@@ -608,12 +630,12 @@ static void applyConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const SliceConfi
     // Per-feature accelerations from the standard process profile.
     // Without these OrcaSlicer uses FullPrintConfig::defaults() which are very low,
     // making every short move appear to be in the acceleration ramp → 5× time inflation.
-    dpc.set_key_value("default_acceleration",          new Slic3r::ConfigOptionFloat(10000.0));
-    dpc.set_key_value("outer_wall_acceleration",       new Slic3r::ConfigOptionFloat(5000.0));
-    dpc.set_key_value("inner_wall_acceleration",       new Slic3r::ConfigOptionFloat(0.0));
-    dpc.set_key_value("top_surface_acceleration",      new Slic3r::ConfigOptionFloat(2000.0));
-    dpc.set_key_value("travel_acceleration",           new Slic3r::ConfigOptionFloat(10000.0));
-    dpc.set_key_value("initial_layer_acceleration",    new Slic3r::ConfigOptionFloat(500.0));
+    setMotionDefault("default_acceleration", 10000.0);
+    setMotionDefault("outer_wall_acceleration", 5000.0);
+    setMotionDefault("inner_wall_acceleration", 0.0);
+    setMotionDefault("top_surface_acceleration", 2000.0);
+    setMotionDefault("travel_acceleration", 10000.0);
+    setMotionDefault("initial_layer_acceleration", 500.0);
 
     // Multi-extruder setup
     int n_ext = std::max(1, config.extruder_count);
@@ -933,17 +955,17 @@ static void applyConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const SliceConfi
 
     // Support speeds — OrcaSlicer defaults to 80mm/s which is fine today, but pin to
     // Snapmaker profile values so future OrcaSlicer changes don't silently regress.
-    dpc.set_key_value("support_speed", new Slic3r::ConfigOptionFloat(100.0));
-    dpc.set_key_value("support_interface_speed", new Slic3r::ConfigOptionFloat(80.0));
+    setMotionDefault("support_speed", 100.0);
+    setMotionDefault("support_interface_speed", 80.0);
 
     // Overhang speed control — OrcaSlicer defaults enable_overhang_speed=true with all
     // overhang speeds at 0 (= use wall speed).  Pin to Snapmaker 0.4mm nozzle profile
     // values so a future default change doesn't break overhang quality.
-    dpc.set_key_value("enable_overhang_speed", new Slic3r::ConfigOptionBool(true));
-    dpc.set_key_value("overhang_1_4_speed", new Slic3r::ConfigOptionFloatOrPercent(55, false));
-    dpc.set_key_value("overhang_2_4_speed", new Slic3r::ConfigOptionFloatOrPercent(30, false));
-    dpc.set_key_value("overhang_3_4_speed", new Slic3r::ConfigOptionFloatOrPercent(10, false));
-    dpc.set_key_value("overhang_4_4_speed", new Slic3r::ConfigOptionFloatOrPercent(10, false));
+    setMotionDefault("enable_overhang_speed", true);
+    setMotionDefault("overhang_1_4_speed", 55);
+    setMotionDefault("overhang_2_4_speed", 30);
+    setMotionDefault("overhang_3_4_speed", 10);
+    setMotionDefault("overhang_4_4_speed", 10);
 
     // Idle extruder standby temperature — prevents idle nozzles from staying at full print temp.
     // Snapmaker profiles embed ooze_prevention=0 and standby_temperature_delta=-5, which leaves

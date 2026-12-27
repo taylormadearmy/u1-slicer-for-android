@@ -1,0 +1,44 @@
+[
+    {
+        "fixture":  "3DBenchy.stl",
+        "engine":  "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "loadMs":  726,
+        "sliceMs":  15129,
+        "layers":  240,
+        "moves":  163449,
+        "tools":  "",
+        "filamentMm":  3925.1475,
+        "seconds":  2408,
+        "toolSequence":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "commands":  "a19bee555d0488501cd99313f76a4c69f5fec17f9d97a24d83caa17e5d21066a",
+        "nonMotion":  "579d513cfc9a818988456bcf6a22cb2847a96fad2614f788dc1a034dbcf01595"
+    },
+    {
+        "fixture":  "Button-for-S-trousers.3mf",
+        "engine":  "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "loadMs":  544,
+        "sliceMs":  155358,
+        "layers":  15,
+        "moves":  1265937,
+        "tools":  "",
+        "filamentMm":  30359.246,
+        "seconds":  20653,
+        "toolSequence":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "commands":  "fa4ecf240ec3f3a6b75f363c2523bdc27012be767a7263efa0a4462e14a0ffb5",
+        "nonMotion":  "88f027caf036ed8cc5f481bde1ee100e27bf931d3d1eadc77e9f3dfdfd3d3bde"
+    },
+    {
+        "fixture":  "tetrahedron.stl",
+        "engine":  "Snapmaker Orca 2.4.3 (Android ARM64, 9a908c5de99b/467d4f04fadb, dirty)",
+        "loadMs":  2,
+        "sliceMs":  204,
+        "layers":  50,
+        "moves":  1241,
+        "tools":  "",
+        "filamentMm":  62.047344,
+        "seconds":  104,
+        "toolSequence":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "commands":  "ad65d5ddf68d64ec45d42ba477c5e61f54dc231a23e838c9018b966f8f398960",
+        "nonMotion":  "8db19e1e1a13e7af80f2c0bf05649f04343a303e4f07cb821e703d27c6e7500d"
+    }
+]
