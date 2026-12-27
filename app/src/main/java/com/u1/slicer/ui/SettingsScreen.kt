@@ -13,6 +13,7 @@ import okhttp3.Request
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
@@ -91,13 +92,28 @@ fun SettingsScreen(
     onNavigateMakerWorldLogin: () -> Unit = {}
 ) {
     val config by viewModel.config.collectAsState()
-    var nozzleTemp by remember(config) { mutableStateOf(config.nozzleTemp.toString()) }
-    var bedTemp by remember(config) { mutableStateOf(config.bedTemp.toString()) }
-    var printSpeed by remember(config) { mutableStateOf(config.printSpeed.toInt().toString()) }
-    var travelSpeed by remember(config) { mutableStateOf(config.travelSpeed.toInt().toString()) }
-    var firstLayerSpeed by remember(config) { mutableStateOf(config.firstLayerSpeed.toInt().toString()) }
-    var retractLength by remember(config) { mutableStateOf("%.1f".format(config.retractLength)) }
-    var retractSpeed by remember(config) { mutableStateOf(config.retractSpeed.toInt().toString()) }
+    var nozzleTemp by rememberSaveable(config.nozzleTemp) { mutableStateOf(config.nozzleTemp.toString()) }
+    var bedTemp by rememberSaveable(config.bedTemp) { mutableStateOf(config.bedTemp.toString()) }
+    var printSpeed by rememberSaveable(config.printSpeed) { mutableStateOf(settingsNumber(config.printSpeed)) }
+    var travelSpeed by rememberSaveable(config.travelSpeed) { mutableStateOf(settingsNumber(config.travelSpeed)) }
+    var firstLayerSpeed by rememberSaveable(config.firstLayerSpeed) { mutableStateOf(settingsNumber(config.firstLayerSpeed)) }
+    var retractLength by rememberSaveable(config.retractLength) { mutableStateOf(settingsNumber(config.retractLength)) }
+    var retractSpeed by rememberSaveable(config.retractSpeed) { mutableStateOf(settingsNumber(config.retractSpeed)) }
+
+    val parsedNozzleTemp = validInteger(nozzleTemp, 1..Int.MAX_VALUE)
+    val parsedBedTemp = validInteger(bedTemp, 0..Int.MAX_VALUE)
+    val parsedPrintSpeed = validDecimal(printSpeed, printSpeed.toFloatLenient(), Float.MIN_VALUE, Float.MAX_VALUE)
+    val parsedTravelSpeed = validDecimal(travelSpeed, travelSpeed.toFloatLenient(), Float.MIN_VALUE, Float.MAX_VALUE)
+    val parsedFirstLayerSpeed = validDecimal(firstLayerSpeed, firstLayerSpeed.toFloatLenient(), Float.MIN_VALUE, Float.MAX_VALUE)
+    val parsedRetractLength = validDecimal(retractLength, retractLength.toFloatLenient(), 0f, Float.MAX_VALUE)
+    val parsedRetractSpeed = validDecimal(retractSpeed, retractSpeed.toFloatLenient(), Float.MIN_VALUE, Float.MAX_VALUE)
+    val validSettings = parsedNozzleTemp != null &&
+        parsedBedTemp != null &&
+        parsedPrintSpeed != null &&
+        parsedTravelSpeed != null &&
+        parsedFirstLayerSpeed != null &&
+        parsedRetractLength != null &&
+        parsedRetractSpeed != null
 
     val currentOverrides by viewModel.slicingOverrides.collectAsState()
     var overrides by remember(currentOverrides) { mutableStateOf(currentOverrides) }
@@ -110,16 +126,16 @@ fun SettingsScreen(
             TopAppBar(
                 title = { Text("Settings", fontWeight = FontWeight.Bold) },
                 actions = {
-                    IconButton(onClick = {
+                    IconButton(enabled = validSettings, onClick = {
                         viewModel.updateConfig {
                             it.copy(
-                                nozzleTemp = nozzleTemp.toIntOrNull() ?: it.nozzleTemp,
-                                bedTemp = bedTemp.toIntOrNull() ?: it.bedTemp,
-                                printSpeed = printSpeed.toFloatLenient() ?: it.printSpeed,
-                                travelSpeed = travelSpeed.toFloatLenient() ?: it.travelSpeed,
-                                firstLayerSpeed = firstLayerSpeed.toFloatLenient() ?: it.firstLayerSpeed,
-                                retractLength = retractLength.toFloatLenient() ?: it.retractLength,
-                                retractSpeed = retractSpeed.toFloatLenient() ?: it.retractSpeed
+                                nozzleTemp = requireNotNull(parsedNozzleTemp),
+                                bedTemp = requireNotNull(parsedBedTemp),
+                                printSpeed = requireNotNull(parsedPrintSpeed),
+                                travelSpeed = requireNotNull(parsedTravelSpeed),
+                                firstLayerSpeed = requireNotNull(parsedFirstLayerSpeed),
+                                retractLength = requireNotNull(parsedRetractLength),
+                                retractSpeed = requireNotNull(parsedRetractSpeed)
                             )
                         }
                         viewModel.saveConfig()
@@ -348,21 +364,21 @@ fun SettingsScreen(
 
             // ---- Temperature ----
             SettingsSection("Temperature") {
-                SettingsTextField("Nozzle Temp (\u00B0C)", nozzleTemp) { nozzleTemp = it }
-                SettingsTextField("Bed Temp (\u00B0C)", bedTemp) { bedTemp = it }
+                SettingsTextField("Nozzle Temp (\u00B0C)", nozzleTemp, parsedNozzleTemp == null, whole = true) { nozzleTemp = it }
+                SettingsTextField("Bed Temp (\u00B0C)", bedTemp, parsedBedTemp == null, whole = true) { bedTemp = it }
             }
 
             // ---- Speed ----
             SettingsSection("Speed (mm/s)") {
-                SettingsTextField("Print Speed", printSpeed) { printSpeed = it }
-                SettingsTextField("Travel Speed", travelSpeed) { travelSpeed = it }
-                SettingsTextField("First Layer Speed", firstLayerSpeed) { firstLayerSpeed = it }
+                SettingsTextField("Print Speed", printSpeed, parsedPrintSpeed == null) { printSpeed = it }
+                SettingsTextField("Travel Speed", travelSpeed, parsedTravelSpeed == null) { travelSpeed = it }
+                SettingsTextField("First Layer Speed", firstLayerSpeed, parsedFirstLayerSpeed == null) { firstLayerSpeed = it }
             }
 
             // ---- Retraction ----
             SettingsSection("Retraction") {
-                SettingsTextField("Retract Length (mm)", retractLength) { retractLength = it }
-                SettingsTextField("Retract Speed (mm/s)", retractSpeed) { retractSpeed = it }
+                SettingsTextField("Retract Length (mm)", retractLength, parsedRetractLength == null) { retractLength = it }
+                SettingsTextField("Retract Speed (mm/s)", retractSpeed, parsedRetractSpeed == null) { retractSpeed = it }
             }
 
             // ---- Slicing Overrides ----
@@ -867,14 +883,22 @@ private fun InfoRow(label: String, value: String) {
     }
 }
 
+internal fun settingsNumber(value: Float): String =
+    if (value.isFinite()) value.toBigDecimal().stripTrailingZeros().toPlainString() else ""
+
 @Composable
-private fun SettingsTextField(label: String, value: String, onValueChange: (String) -> Unit) {
+private fun SettingsTextField(
+    label: String, value: String, invalid: Boolean, whole: Boolean = false,
+    onValueChange: (String) -> Unit
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        isError = invalid,
+        supportingText = if (invalid) {{ Text(if (whole) "Enter a valid whole number" else "Enter a valid number") }} else null,
+        keyboardOptions = KeyboardOptions(keyboardType = if (whole) KeyboardType.Number else KeyboardType.Decimal),
         singleLine = true
     )
 }

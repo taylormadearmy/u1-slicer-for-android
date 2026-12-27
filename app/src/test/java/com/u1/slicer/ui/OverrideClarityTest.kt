@@ -10,6 +10,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverrideClarityTest {
+    @Test fun settingsKeepFractionalSpeedsAndRetractionWithoutRounding() {
+        for (value in listOf(0f, 0.025f, 0.82f, 20.5f, 123.456f, 0.00001f)) {
+            val text = settingsNumber(value)
+            assertEquals(value, validDecimal(text, text.toFloatLenient(), 0f, Float.MAX_VALUE))
+        }
+        assertEquals("150", settingsNumber(150f))
+        assertEquals("", settingsNumber(Float.NaN))
+        assertEquals("", settingsNumber(Float.POSITIVE_INFINITY))
+    }
+
     @Test fun useFileFollowsEmbeddedProfileEmissionAndPreservation() {
         val job = SliceConfig(supportEnabled = false, perimeters = 3)
         val overrides = SlicingOverrides()
