@@ -1841,6 +1841,10 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
         }
 
 #ifdef ANDROID_ORCA_MAINLINE
+        // U1 raw STL keeps Marlin-style temperature generation while object
+        // labels use Klipper. Never accept this target decision from a 3MF.
+        dpc.set_key_value("android_u1_object_labels",
+            new Slic3r::ConfigOptionBool(config.machine_target == "SNAPMAKER_U1"));
         // Imported profiles can override the initial SliceConfig.
         if (auto* tower = dpc.option<Slic3r::ConfigOptionBool>("enable_prime_tower"); tower && tower->value)
             throw std::runtime_error("This experimental Orca build cannot use an embedded prime tower.");

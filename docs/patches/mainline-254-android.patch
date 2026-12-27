@@ -44,6 +44,74 @@ index ffc42ad0..200f7c75 100644
                      std::string target_file    = (boost::format("Metadata/plate_%1%.gcode.md5") % (plate_data->plate_index + 1)).str();
                      if (!mz_zip_writer_add_mem(&archive, target_file.c_str(), (const void *) plate_data->gcode_file_md5.c_str(), plate_data->gcode_file_md5.length(),
                                                 MZ_DEFAULT_COMPRESSION)) {
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index f1793396..1e859f4a 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -153,6 +153,18 @@ namespace fs = boost::filesystem;
+ 
+ namespace Slic3r {
+ 
++// A raw U1 slice needs Klipper object labels even when the fallback
++// temperature commands use Marlin. Leave other firmware decisions alone.
++static GCodeFlavor object_label_flavor(const Print& print)
++{
++#ifdef __ANDROID__
++    const auto* u1 = print.full_print_config().option<ConfigOptionBool>("android_u1_object_labels");
++    if (u1 && u1->value)
++        return gcfKlipper;
++#endif
++    return print.config().gcode_flavor.value;
++}
++
+ namespace {
+ 
+ // Follow XY commands in a generated G-code block. This deliberately handles
+@@ -7677,7 +7689,7 @@ LayerResult GCode::process_layer(
+                             std::to_string(instance_to_print.label_object_id) + "\n" + "M624 " +
+                             _encode_label_ids_to_base64({instance_to_print.label_object_id}) + "\n");
+                     } else {
+-                        const auto gflavor = print.config().gcode_flavor.value;
++                        const auto gflavor = object_label_flavor(print);
+                         if (gflavor == gcfKlipper) {
+                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
+                                                           instance_name(inst) + "\n");
+@@ -7835,7 +7847,7 @@ LayerResult GCode::process_layer(
+                                                     std::to_string(instance_to_print.label_object_id) + "\n" +
+                                                     "M625\n");
+                     } else {
+-                        const auto gflavor = print.config().gcode_flavor.value;
++                        const auto gflavor = object_label_flavor(print);
+                         if (gflavor == gcfKlipper) {
+                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
+                                                         instance_name(inst) + "\n");
+@@ -7910,7 +7922,7 @@ LayerResult GCode::process_layer(
+                             std::to_string(instance_to_print.label_object_id) + "\n" + "M624 " +
+                             _encode_label_ids_to_base64({instance_to_print.label_object_id}) + "\n");
+                     } else {
+-                        const auto gflavor = print.config().gcode_flavor.value;
++                        const auto gflavor = object_label_flavor(print);
+                         if (gflavor == gcfKlipper) {
+                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
+                                                           instance_name(inst) + "\n");
+@@ -8139,7 +8151,7 @@ LayerResult GCode::process_layer(
+                                                     std::to_string(instance_to_print.label_object_id) + "\n" +
+                                                     "M625\n");
+                     } else {
+-                        const auto gflavor = print.config().gcode_flavor.value;
++                        const auto gflavor = object_label_flavor(print);
+                         if (gflavor == gcfKlipper) {
+                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
+                                                         instance_name(inst) + "\n");
+@@ -11563,7 +11575,7 @@ void GCode::assign_object_label_ids(Print &print)
+ 
+ // Writes the exclude-object definitions for the ids assign_object_label_ids() set.
+ std::string GCode::set_object_info(Print *print) {
+-    const auto gflavor = print->config().gcode_flavor.value;
++    const auto gflavor = object_label_flavor(*print);
+     if (print->is_BBL_printer() ||
+         (gflavor != gcfKlipper && gflavor != gcfMarlinLegacy && gflavor != gcfMarlinFirmware && gflavor != gcfRepRapFirmware))
+         return "";
 diff --git a/src/libslic3r/GCode/GCodeProcessor.cpp b/src/libslic3r/GCode/GCodeProcessor.cpp
 index 45ee49f6..06c1fc14 100644
 --- a/src/libslic3r/GCode/GCodeProcessor.cpp
@@ -262,14 +330,19 @@ index 59f40990..c75f0f64 100644
      std::map<float , Polylines> outer_wall; //wipe tower's true outer wall and brim
  
 diff --git a/src/libslic3r/PrintConfig.cpp b/src/libslic3r/PrintConfig.cpp
-index d2c507b2..3f074335 100644
+index d2c507b2..1a035283 100644
 --- a/src/libslic3r/PrintConfig.cpp
 +++ b/src/libslic3r/PrintConfig.cpp
-@@ -7015,6 +7015,13 @@ void PrintConfigDef::init_fff_params()
+@@ -7015,6 +7015,18 @@ void PrintConfigDef::init_fff_params()
      def->mode = comAdvanced;
      def->set_default_value(new ConfigOptionString(""));
  
 +#ifdef __ANDROID__
++    def = this->add("android_u1_object_labels", coBool);
++    def->label = L("U1 object labels");
++    def->mode = comDevelop;
++    def->set_default_value(new ConfigOptionBool(false));
++
 +    def = this->add("snapmaker_authored_profile", coString);
 +    def->label = L("Snapmaker authored profile");
 +    def->mode = comDevelop;

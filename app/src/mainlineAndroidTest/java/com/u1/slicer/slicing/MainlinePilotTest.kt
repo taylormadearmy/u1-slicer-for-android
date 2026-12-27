@@ -2,11 +2,55 @@ package com.u1.slicer.slicing
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.u1.slicer.NativeLibrary
+import com.u1.slicer.bambu.ProfileEmbedder
+import com.u1.slicer.machine.MachineFamily
+import com.u1.slicer.machine.MachineProfile
+import com.u1.slicer.machine.resolveMachineSliceConfig
+import com.u1.slicer.slice.GenericMachineProfile
 import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MainlinePilotTest {
+    @Test fun objectLabelsFollowSelectedTargetAcrossRawSlices() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val lib = NativeLibrary()
+        val base = SlicingIntegrationTest.DEFAULT_CONFIG
+        val stl = File.createTempFile("labels", ".stl", inst.targetContext.cacheDir)
+        val selected = File.createTempFile("marlin", ".json", inst.targetContext.cacheDir)
+        try {
+            inst.context.assets.open("tetrahedron.stl").use { input ->
+                stl.outputStream().use { input.copyTo(it) }
+            }
+            lib.clearModel()
+            assertTrue(lib.loadModel(stl.absolutePath))
+            val u1 = requireNotNull(lib.slice(base))
+            assertTrue(u1.errorMessage, u1.success)
+            val commands = File(u1.gcodePath).readLines().map { it.trim() }
+            for (op in listOf("DEFINE", "START", "END")) {
+                assertTrue(op, commands.any { it.startsWith("EXCLUDE_OBJECT_$op NAME=") })
+            }
+            assertTrue(commands.none { it.startsWith("M486 ") })
+
+            val json = inst.context.assets.open("generic_marlin_machine.json").bufferedReader().use { it.readText() }
+            val profile = requireNotNull(MachineProfile.fromResolvedOrcaJson(json, MachineFamily.GENERIC))
+            val config = GenericMachineProfile.fromJson(profile.machineJson).compose(emptyMap())
+            selected.writeText(ProfileEmbedder(inst.targetContext).serializeConfig(config))
+            lib.clearModel()
+            assertTrue(lib.loadModel(stl.absolutePath))
+            assertTrue(lib.loadProfile(selected.absolutePath))
+            val marlin = requireNotNull(lib.slice(resolveMachineSliceConfig(profile, base)))
+            assertTrue(marlin.errorMessage, marlin.success)
+            val lines = File(marlin.gcodePath).readLines().map { it.trim() }
+            assertTrue(lines.none { it.startsWith("EXCLUDE_OBJECT_") })
+            assertTrue(lines.any { it.startsWith("M104 ") })
+        } finally {
+            lib.clearModel()
+            stl.delete()
+            selected.delete()
+        }
+    }
+
     @Test fun unsupportedJobsFailClearlyAndDoNotPoisonNextSlice() {
         val inst = InstrumentationRegistry.getInstrumentation()
         val file = File.createTempFile("mainline", ".stl", inst.targetContext.cacheDir)

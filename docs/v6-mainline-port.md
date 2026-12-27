@@ -6,12 +6,12 @@ This private experiment starts from [OrcaSlicer v2.5.4](https://github.com/OrcaS
 
 | Input | Identity |
 | --- | --- |
-| Android host inspected | `64eddd4642913dff13297c74bd4f380a7c369ea6` |
+| Android host inspected | `00c3ceaca49b plus the U1 label override` |
 | Upstream base | `74449c731fb5ebcbb13dd950aa2016feef83a76c`, cached E4 ref `refs/e4/mainline`, root `version.inc` reports 2.5.4 |
 | Reference Android delta | Snapmaker `4e2cec3ab81a332c18b27d05e69ddbc63438189a` through `9a908c5de99bfe55efbbd9bdc261f1b32ab0b0fe` in E4, reviewed as a behavioral reference only |
-| Local branch | `android-v6-254` at `a68de3fd55075b6b91ae1fdfd2732901cfb2a76a` |
-| Result tree | `158a7a34f5d065aba8d97369935c5e53e733df35` |
-| Incremental bundle SHA-256 | `40dabed4081ae8ce124f0d5c7caac28b6868dc956f9d1676cf153dd96e5e6618` |
+| Local branch | `android-v6-254` at `4b1f68914e48df35de3f718c8010aa503fb52bcd` |
+| Result tree | `77c4b46627763ae3274eaccda17f46320fab45bd` |
+| Incremental bundle SHA-256 | `d6211696c8a17bbac52b7bf300340e4aa2460958c017829cf82743cf6a62df3b` |
 
 ## Replay
 
@@ -31,12 +31,12 @@ git fetch --depth=1 --no-tags https://github.com/OrcaSlicer/OrcaSlicer.git refs/
 test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$base"
 git switch --detach "$base"
 git apply --index "$patch"
-test "$(git write-tree)" = 158a7a34f5d065aba8d97369935c5e53e733df35
+test "$(git write-tree)" = 77c4b46627763ae3274eaccda17f46320fab45bd
 git diff --cached --check
 git commit -m "Apply Android headless pilot to Orca 2.5.4"
 ```
 
-This creates a local commit with its own identity. To restore exact historical provenance instead, verify the SHA-256 above and fetch branch `android-v6-254` from the local incremental bundle `app/.cxx/v6-mainline/android-v6-254-pilot.bundle` into the upstream checkout before applying any changes. The bundle already includes the patch.
+This creates a local commit with its own identity. To restore exact historical provenance instead, verify the SHA-256 above and fetch branch `android-v6-254` from the local incremental bundle `app/.cxx/v6-mainline/android-v6-254-labels.bundle` into the upstream checkout before applying any changes. The bundle already includes the patch.
 
 ## Patch ledger
 
@@ -52,6 +52,7 @@ This creates a local commit with its own identity. To restore exact historical p
 | `f37476a8` | Build flush colour conversion without desktop wxColour serialization. | Verify colour conversions before enabling multi-tool work. |
 | `92f850de` | Use the host diagnostic header via the include path. | Verify generated runtime identity. |
 | `a68de3fd` | Build the texture metadata codec without desktop texture baking. | Texture baking remains unavailable. |
+| `4b1f6891` | Use the target selected by Android for Klipper object labels on U1, including the Marlin temperature fallback. | Test DEFINE, START and END markers and switching to a Marlin machine. |
 
 ## Android build
 
@@ -59,10 +60,9 @@ Use the project's NDK 26.1.10909125 Release configuration with Android API 26, A
 
 Strip with NDK llvm-strip `--strip-unneeded` into `app/.cxx/v6-mainline/apk/jniLibs/arm64-v8a/libprusaslicer-jni.so`. Build with `./gradlew --init-script scripts/v6-candidate.gradle -Pv6Mainline=true assembleDebug assembleDebugAndroidTest`. The script disables release variants. Use the same flags for connected tests on the dedicated test phone. The debug APK shares the app ID with standard builds.
 
-The pilot built with Clang 17.0.2 has 65 JNI exports and 28,924,424 stripped bytes. Its SHA-256 is `952b3d38330cc64fa838982da96af5e49bb2435613ac516def7f546c28033875`. The library inside the APK matched byte for byte. The APK passed 16 KB LOAD and RELRO checks, dependency checks and extraction manifest validation. Local Android changes were present, so expect a dirty runtime label. The rebuilt pilot (host ed777f44 plus the import checks) rejects painted, multi-tool, wipe tower and ColorMix jobs and checks the resulting tool plan before processing.
+The pilot built with Clang 17.0.2 has 65 JNI exports and 28,925,448 stripped bytes. Its SHA-256 is `01e4ef242ae34b2cdae985fc36c9d48ea77aa2d02edd40f3b582257b561f6c91`. The library inside the APK matched byte for byte. The APK passed 16 KB LOAD and RELRO checks, dependency checks and extraction manifest validation. Local Android changes were present, so expect a dirty runtime label. The pilot rejects painted, multi-tool, wipe tower and ColorMix jobs and checks the resulting tool plan before processing.
 
 ## Outstanding work
 
 * Mainline already initializes instance and object IDs and checks empty painted polygons. Its Clipper2 path needs independent finite and overflow tests. The Clipper1 arithmetic patches do not apply.
 * Leave ColorMix, H2C folding and tower behavior for coordinated tool planning and segmentation work. Mainline's slot arrays require a physical versus virtual ID decision before folding states 5–8.
-* The donor F71 override emits Klipper object definitions for every Android flavor. Mainline still dispatches by flavor here. Verify the U1 fallback with no embedded profile and retain generic Marlin and Bambu behavior before choosing a target-specific override.
