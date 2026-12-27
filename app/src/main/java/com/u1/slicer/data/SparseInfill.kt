@@ -22,8 +22,11 @@ object SparseInfill {
     // any other raw pattern to Gyroid, even if an embedded profile accepts it.
     private val legacyChoices = choices.filter { it.first in setOf("grid", "gyroid", "line", "honeycomb", "rectilinear") }
 
-    fun choicesFor(version: String) =
-        if (version.startsWith("Snapmaker Orca 2.4.3 (")) choices else legacyChoices
+    fun choicesFor(version: String) = when {
+        version.startsWith("Snapmaker Orca 2.4.3 (") -> choices
+        version.startsWith("Mainline Orca 2.5.4 (") -> choices
+        else -> legacyChoices
+    }
 
     // Preserve other Orca patterns from imported profiles, including hyphenated names.
     fun canonical(value: String): String {

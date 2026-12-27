@@ -16,6 +16,11 @@ class SparseInfillTest {
             assertEquals(legacy, SparseInfill.choicesFor(version).map { it.first })
         }
         assertEquals(SparseInfill.choices, SparseInfill.choicesFor("Snapmaker Orca 2.4.3 (Android ARM64)"))
+        val mainline = "Mainline Orca 2.5.4 (Android ARM64, abc/def, dirty)"
+        assertEquals(SparseInfill.choices, SparseInfill.choicesFor(mainline))
+        for (other in listOf("Mainline Orca 2.5.40", "Mainline Orca 2.5.4-beta", "Snapmaker Orca 2.5.4")) {
+            assertEquals(legacy, SparseInfill.choicesFor("$other (Android ARM64)").map { it.first })
+        }
     }
 
     @Test fun everyChoiceResolvesIdenticallyForJniAndEmbeddedProfiles() {
