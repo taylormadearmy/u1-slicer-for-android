@@ -1,0 +1,107 @@
+{
+  "dependencies": {
+    "boost": {
+      "files": 15998,
+      "sha256": "91917b5ca6c400098faa13360c64107bbbc1509e9ed675551f1ed491bc6672ae"
+    },
+    "cereal": {
+      "files": 90,
+      "sha256": "dab1cdb9741baf16d02f2ff68196ec6cb0305cfeff7b9ea8c85261e729b741c4"
+    },
+    "cgal": {
+      "files": 3542,
+      "sha256": "33b2e4e31b8b2adf5aeecad6c9064ef730f5155a105113fa030e0119fc80b738"
+    },
+    "clipper2": {
+      "files": 11,
+      "sha256": "3bbdb163c940e2ea7046eb2e7e35005024f97b2b00551e47b4c9290594a8fddd"
+    },
+    "eigen": {
+      "files": 690,
+      "sha256": "01207e6de322c18c98862bcb23a6c8e2789807308d4eb06c8117022e0bd401c2"
+    },
+    "expat": {
+      "files": 3,
+      "sha256": "19c70dfc311442fa9029c0c1a2048a3600a72a533636fad53dc5da240d0b1edb"
+    },
+    "freetype_stub": {
+      "files": 1,
+      "sha256": "e67c6f58b91a87d9ba5293f71595990d7516f19daedff2316c561e9a32e0831e"
+    },
+    "gmp": {
+      "files": 10,
+      "sha256": "29919f313cb63bf3b39247cf428fdf5b02e603862f7bb136853e4eafe7b457c0"
+    },
+    "jpeg_stub": {
+      "files": 3,
+      "sha256": "bea6ff23e00cb2af9c01c77459da2ead19cbe1d9a322b632784ff7838059d89c"
+    },
+    "libbgcode_stub": {
+      "files": 5,
+      "sha256": "1c3272788c4febfb8e757813361b5138b5c86f0d37f7a2645533563090e0613a"
+    },
+    "libpng_stub": {
+      "files": 3,
+      "sha256": "044e5e0c06975f2429b6345bd13d9160703faffcf7f5d1464eabe8109ea55998"
+    },
+    "mpfr": {
+      "files": 6,
+      "sha256": "c63fa76e036ad54290560768df1b0e8038a4476409227e7206204c966279d8ef"
+    },
+    "nlohmann": {
+      "files": 45,
+      "sha256": "d7ef37e750efba4a7e7a710fb6395bcf8fc9454c14a7505e1a07dc0e4295593e"
+    },
+    "nlopt_stub": {
+      "files": 2,
+      "sha256": "2694cf43451df71ef6c5befca4997a20acc30cd807cb10ff4d462b1ab680ee0b"
+    },
+    "occt": {
+      "files": 8313,
+      "sha256": "d210289cfbc6be4fa2a422c2c61c7c4b38688ef5b899209425d96e1d726692e3"
+    },
+    "opencv_stub": {
+      "files": 1,
+      "sha256": "c441ff1f3ae0a77524a8731a989995099235f7a7c8b1a6111b4d4f972957bacf"
+    },
+    "openssl_stub": {
+      "files": 1,
+      "sha256": "aea2046d07c0b9713afa435bf8ae32c533fdb97bc4a3eae3e27b53552f3cc72a"
+    },
+    "openvdb_stub": {
+      "files": 1,
+      "sha256": "cd89d3b670123215cb37ed02ef0490ad2ecb50b20dad4a2e4f14f9d9a4f604c4"
+    },
+    "qhull_stub": {
+      "files": 7,
+      "sha256": "97c4caf3938e7f578d4a12746ec3779df4313536b61b6a9a82cdedb5825c6db2"
+    },
+    "tbb": {
+      "files": 144,
+      "sha256": "3b5f3a2474138da89efa649338154fd01ec66aee62c0a7a0448e0ad87de72ca8"
+    },
+    "zlib": {
+      "files": 3,
+      "sha256": "0d13e05aef9451e7e83586d9c8cb478ff92301df95fe01269787993bffb557d0"
+    }
+  },
+  "observed_artifacts": [
+    {
+      "bytes": 33527864,
+      "jni_sha256": "ef51826082b6e46ea94fb368e25e874312b3dfc1804623f461b082fce096fd0e",
+      "name": "app-debug.apk",
+      "sha256": "37f9849bd04a19eab31089c8adc4a5dd4d4ea47c10db315ba5bc6b40fd2ebffd"
+    },
+    {
+      "bytes": 24719480,
+      "jni_sha256": "ef51826082b6e46ea94fb368e25e874312b3dfc1804623f461b082fce096fd0e",
+      "name": "app-release.apk",
+      "sha256": "02d5a12aa0cb9055fd090294c1d3e83fe7288288134550df6cdc0ea259641f63"
+    },
+    {
+      "bytes": 22766392,
+      "name": "libprusaslicer-jni.so",
+      "sha256": "ef51826082b6e46ea94fb368e25e874312b3dfc1804623f461b082fce096fd0e"
+    }
+  ]
+}

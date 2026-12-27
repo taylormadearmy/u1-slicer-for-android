@@ -1,7 +1,8 @@
 # Native Provenance: ColorMix Top-Surface Build
 
-This note records the native inputs for the ColorMix top-surface `.so` currently
-checked into `app/src/main/jniLibs/arm64-v8a/libprusaslicer-jni.so`.
+This historical note records an earlier ColorMix build. See the
+[December 2026 port record](orca-v6-port.md) for observations of the later
+checked-in binary and APKs. Source correspondence still needs a clean rebuild.
 
 - Android repo commit carrying the binary: `0e1ab1f5` plus follow-up review fixes
 - Orca submodule URL: `https://github.com/taylormadearmy/OrcaSlicer.git`

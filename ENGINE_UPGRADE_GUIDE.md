@@ -2,7 +2,15 @@
 
 How to update the OrcaSlicer submodule to a newer version (Snapmaker Orca or FullSpectrum fork) and what patches need re-applying.
 
-## Current State
+## December 2026 baseline
+
+The Android gitlink at `95ed8c0e` is `f3c6081993`, with 31 Android commits after
+`9921461fc9`. The fork reports Snapmaker 2.3.3. Follow the
+[isolated 2.4.3 port record](docs/orca-v6-port.md) for the verified fork point,
+build identity and remaining acceptance work. Keep the profile catalogue pin independent.
+The instructions below describe a previous migration and its older patch set.
+
+## Historical June 2026 state
 
 - **Submodule**: `app/src/main/cpp/orcaslicer` pinned at a commit on **our fork** `github.com/taylormadearmy/OrcaSlicer.git`. The current pin (main as of 2026-06-06) is `bd66b99b2d` — *upstream Snapmaker Orca 2.2.4 + 8 Android patch commits on top*. The orca submodule's remote is **our fork**, not Snapmaker's directly.
 - **Our patches**: a clean linear stack of commits on top of the upstream Snapmaker base, living in our fork. Inspect via `git -C app/src/main/cpp/orcaslicer log v2.2.4..HEAD`. Each patch has its own commit message and rationale. **Do not assume patches live as uncommitted modifications** — that was the pre-2026-06 mechanism and the v2.3.3 bump (M1 stage 1) discovered it was lossy (commits like F71's GCode.cpp extension got built into a .so but never committed to the fork).
