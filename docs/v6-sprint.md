@@ -47,6 +47,22 @@ On the Pixel, tapping the offline machine summary opened the printer list direct
 
 Run `com.u1.slicer.slicing.EngineComparisonTest` on both APKs and capture the three `V6EngineComparison` JSON records from the test device log. Compare by fixture. Timing varies across runs. Command digests exclude comments and blank lines. These are single-extruder tests and no explicit tool changes occurred in the baseline. The raw multipart import auto-centred geometry outside the bed and logged a relative extrusion warning. It exercises the bridge only and must never be printed. Compare production 3MF processing, multi-tool, tower, ColorMix and printer macros separately before promotion.
 
+## 2.4.3 candidate decision
+
+**Keep the shipped engine as the default.** The isolated candidate passed 106 targeted tests on the Pixel 9a in 30 minutes after fixing motion option types and incomplete filament flow tables. This includes the 29 JNI and comparison tests and the 77 extended tests, with no skips. Both builds subsequently passed stable-name Benchy and repeatability tests. This is a subset of the Android suite. No upgrade, physical printer or Play Protect test was performed.
+
+The separate test APK is `app/build/outputs/v6/u1-slicer-v6-orca-243-test-debug.apk` (SHA-256 `d6f1091776000ff45c416bab161cb478d1c9e8b658947a049892c0b48399aa18`). It shares the normal app ID. After verification the original-engine sprint APK was reinstalled on the Pixel. The [port ledger](orca-v6-port.md) records the native hashes and build process.
+
+Compare [shipped](v6-engine-baseline.json) and [candidate](v6-engine-candidate.json) records. The STL measurements use stable asset names to prevent random names entering exclusion commands. Each engine produced identical command hashes on consecutive tetrahedron slices. The multipart record predates the extra feature and fan counters. Measurements are single runs, unsuitable for performance claims.
+
+| Fixture | Layers on both | Motion commands, shipped → candidate | Filament mm | Estimated print seconds |
+|---|---:|---:|---:|---:|
+| Benchy | 240 | 143,778 → 163,449 | 3,941.48 → 3,925.15 | 2,166 → 2,408 |
+| Multipart button | 15 | 1,173,405 → 1,265,937 | 30,414.62 → 30,359.25 | 19,871 → 20,653 |
+| Tetrahedron | 50 | 1,276 → 1,241 | 67.18 → 62.05 | 107 → 104 |
+
+Benchy outer and inner wall sections account for 18,622 of the 19,671 additional motion commands. M106 count fell from 218 to 3 with identical effective channel, speed and layer transitions on Benchy. The tetrahedron also retained the same fan sequence. Its internal bridge section disappeared and sparse infill motion rose from 16 to 86. Review wall segmentation, bridge classification and estimated times before accepting these geometry changes. Repeat performance measurements under matched thermal conditions. Retain separate checks for tool selection, actual temperatures, start and end macros, and tower safety. Do not promote the private fork gitlink or enable engine-specific settings before approval of the deltas.
+
 ## Native build handoff
 
-The isolated checkout is `C:/Users/kevin/.t3/worktrees/u1-slicer-for-android/t3-351034cb-0ad16cb1b10c3fdb`. Its fork HEAD is `9a908c5de99bfe55efbbd9bdc261f1b32ab0b0fe` and its private recovery bundle is `app/.cxx/android-v6-243.bundle`. No remote branch has been created. The full Release build writes to `app/.cxx/port-full.log`. Check for an active Ninja process before resuming with `D:/Android/Sdk/cmake/3.22.1/bin/ninja.exe -j1 -C app/.cxx/port`. Never run concurrent native builds. Baseline build directory is `app/.cxx/e0/build`. Keep both unstripped libraries for debugging and compare only stripped copies.
+The isolated checkout is `C:/Users/kevin/.t3/worktrees/u1-slicer-for-android/t3-351034cb-0ad16cb1b10c3fdb`. Its fork HEAD is `9a908c5de99bfe55efbbd9bdc261f1b32ab0b0fe` and its private recovery bundle is `app/.cxx/android-v6-243.bundle`. No remote branch has been created. The candidate build is in that worktree under `app/.cxx/port`. The clean archived baseline build is in the integration checkout under `app/.cxx/v6-baseline`. Keep both unstripped libraries for debugging and compare only stripped copies.

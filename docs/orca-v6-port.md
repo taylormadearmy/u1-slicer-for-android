@@ -1,6 +1,6 @@
 # Snapmaker 2.4.3 isolated port, 27 December 2026
 
-This is a source checkpoint. The Android gitlink and packaged JNI library remain at the baseline. No ARM64 runtime fixture has run against the port.
+This isolated ARM64 candidate has linked and run on a Pixel 9a. The Android gitlink and default packaged JNI library remain at the baseline. See [sprint verification](v6-sprint.md) for the remaining output differences.
 
 ## Observations
 
@@ -40,11 +40,21 @@ python scripts/native_provenance.py --build app/.cxx/port --deps D:/projects/u1-
 
 Compare the generated `engine-source.json` runtime field with JNI and diagnostics on the candidate. The observation command records the current checkout, so archive the build-time manifest before changing revisions. Only compare stripped copies. Keep unstripped symbols. Require an independent clean baseline build, artifact and output comparisons, device fixtures, static APK validation and publication of the fork commit before integrating the gitlink.
 
-Three newly listed translation units cover extrusion processing, the tower helper and project schema. The desktop allowlist, filament color library, preset flow variants, SSWCP protocol and mesh processing units remain outside the headless list pending link validation. Keep the existing stubs and Arachne override under review.
+The headless build now includes extrusion processing, the tower helper, project schema and the filament color library. The first link exposed six missing color symbols from PresetBundle. Linking the upstream implementation fixed them. The desktop allowlist, preset flow variants, SSWCP protocol and mesh processing units are excluded.
+
+## Device build
+
+Place the stripped candidate at `app/.cxx/v6-test/jniLibs/arm64-v8a/libprusaslicer-jni.so`. Use `./gradlew --init-script scripts/v6-candidate.gradle assembleDebug`. This opt-in script disables release variants and directs output into `app/.cxx/v6-test/build`. Verify that the hash of the APK library matches the input and validate native page size before running targeted tests with the same init script. The package ID is unchanged. Restore the normal debug build on the test phone after the run.
+
+The clean baseline from `f3c6081993` rebuilt to 22,766,392 bytes. Only bytes 736 through 755 differ from the checked-in binary. They are the GNU build ID payload, as verified with llvm-readelf. The rebuilt ID is `fd1c7d0b30e23bef80c80d78525a6c5832e6d620`. This establishes equivalent stripped code and data despite the old JNI version label.
+
+The first candidate passed all 26 JNI tests but could not slice because the new process schema expects vector options. The bridge now consults the schema for 23 motion defaults. Process values use a standard flow variant shared by the tools. Filament flow metadata is separate. Older profiles omit the desktop-generated tables, which caused temperature headers to lose all but the first value. The bridge expands singleton standard metadata to the number of filaments and preserves explicit multi-variant tables. Two independent-tool and two PETG support tests caught this issue. All four passed after the fix alongside four additional checks.
+
+The revised 23,248,488-byte candidate has 65 JNI exports, Clang 17.0.2 and SHA-256 `c8a33e1bdd4e75baec4cc9308becaf19523ac99d52df779fefda1c02312cd108`. The isolated Android checkout reports `467d4f04fadb` plus local CMake and bridge edits. The fork reports `9a908c5de99b`. Keep the dirty marker until the candidate can be built from published source.
 
 ## Patch ledger
 
-Status describes source replay only. All fixture results are pending.
+Status describes source replay only. The Pixel tests exercise a subset of the patches.
 
 | Old | Port | Status | Patch |
 | --- | --- | --- | --- |

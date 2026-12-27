@@ -552,13 +552,13 @@ static void applyConfigToPrusa(Slic3r::DynamicPrintConfig& dpc, const SliceConfi
     }
 
     // Speed (OrcaSlicer keys).
-    // Snapmaker 2.4.3 stores motion settings per extruder. Match the linked
-    // engine's schema while retaining scalar defaults for earlier forks.
+    // Snapmaker 2.4.3 indexes process settings by flow variant. Android
+    // supplies one standard process, shared by all physical and virtual tools.
     const auto setMotionDefault = [&](const char* key, double value) {
         using namespace Slic3r;
         const auto* def = print_config_def.get(key);
         if (!def) throw std::runtime_error(std::string("Unknown motion setting: ") + key);
-        const size_t count = std::max(1, config.extruder_count);
+        constexpr size_t count = 1;
         ConfigOption* option = nullptr;
         switch (def->type) {
         case coFloat: option = new ConfigOptionFloat(value); break;
@@ -1794,6 +1794,28 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
             throw Slic3r::CanceledException();
         }
         if (progress) progress(10, "Applying configuration to model");
+
+        // 2.4.3 uses the length of filament_volume_type when exporting the
+        // selected temperatures. Older profiles provide one standard set of
+        // values per filament but omit the desktop-generated flow metadata.
+        // Expand only the singleton defaults. Preserve explicit variant tables.
+        if (dpc.has("filament_volume_type")) {
+            size_t filaments = std::max(1, config.extruder_count);
+            for (const char* key : {"filament_colour", "filament_type"}) {
+                const auto* entries = dpc.option<Slic3r::ConfigOptionStrings>(key);
+                if (entries) filaments = std::max(filaments, entries->values.size());
+            }
+            auto* steps = dpc.option<Slic3r::ConfigOptionInts>("filament_flow_step_size");
+            if (steps && steps->values.size() == 1 && steps->values.front() == 1) {
+                for (const char* key : {"filament_volume_type", "filament_flow_step_size", "filament_flow_support"}) {
+                    auto* option = dpc.option(key);
+                    if (option && option->is_vector()) {
+                        auto* values = static_cast<Slic3r::ConfigOptionVectorBase*>(option);
+                        if (values->size() == 1) values->resize(filaments);
+                    }
+                }
+            }
+        }
 
         // Apply the config to the print
         print.apply(model, dpc);
