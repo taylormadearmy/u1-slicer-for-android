@@ -27,6 +27,27 @@ import org.junit.runner.RunWith
 class PrinterEditDialogInstrumentedTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun removalNamesTargetAndProtectsActivePrinter() {
+        val active = Printer("first", "Studio", PrinterKind.MOONRAKER)
+        val other = Printer("second", "Workshop", PrinterKind.MOONRAKER)
+        val removed = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme {
+                PrintersSettingsCard(listOf(active, other), active.id, onAdd = {}, onEdit = {},
+                    onDelete = { removed.add(it) }, onTestConnection = { error("Unexpected connection") })
+            }
+        }
+        compose.onNodeWithContentDescription("Remove Studio").assertIsNotEnabled()
+        val action = compose.onNodeWithContentDescription("Remove Workshop")
+        action.performClick()
+        compose.onNodeWithText("Remove Workshop?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertEquals(emptyList<String>(), removed) }
+        action.performClick()
+        compose.onNodeWithText("Remove printer").performClick()
+        compose.runOnIdle { assertEquals(listOf(other.id), removed) }
+    }
+
     @Test fun bambuNozzleSelectionSavesWithExperimentalGateOff() = verifyBambuNozzle(0.6f)
     @Test fun bambuFineNozzleSaves() = verifyBambuNozzle(0.2f)
     @Test fun bambuDefaultNozzleSaves() = verifyBambuNozzle(0.4f)
@@ -191,7 +212,7 @@ class PrinterEditDialogInstrumentedTest {
             }
         }
         compose.onNodeWithText("Saved CC1  (active)").assertExists()
-        compose.onNodeWithContentDescription("Edit").performClick()
+        compose.onNodeWithContentDescription("Edit Saved CC1").performClick()
         compose.onNodeWithText("Save").performClick()
         compose.runOnIdle { assertEquals(printer, saved) }
     }
@@ -219,7 +240,7 @@ class PrinterEditDialogInstrumentedTest {
             }
         }
         compose.onNodeWithText("Saved Bambu  (active)").assertExists()
-        compose.onNodeWithContentDescription("Edit").performClick()
+        compose.onNodeWithContentDescription("Edit Saved Bambu").performClick()
         compose.onNodeWithText("Save").performClick()
         compose.runOnIdle { assertEquals(printer, saved) }
     }

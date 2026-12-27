@@ -73,6 +73,21 @@ fun PrintersSettingsCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<Printer?>(null) }
+    var pendingRemoval by remember(printers, activeId) { mutableStateOf<Printer?>(null) }
+    pendingRemoval?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            title = { Text("Remove ${target.nickname}?") },
+            text = { Text("This removes the saved printer and its connection settings from this device.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRemoval = null
+                    onDelete(target.id)
+                }) { Text("Remove printer") }
+            },
+            dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } }
+        )
+    }
     var addFlow by remember { mutableStateOf<AddPrinterFlow?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -157,10 +172,10 @@ fun PrintersSettingsCard(
                         )
                     }
                     IconButton(onClick = { editing = printer }) {
-                        Icon(Icons.Default.Edit, "Edit", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Edit, "Edit ${printer.nickname}", modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { onDelete(printer.id) }) {
-                        Icon(Icons.Default.Delete, "Delete", modifier = Modifier.size(20.dp))
+                    IconButton(enabled = !isActive && printers.size > 1, onClick = { pendingRemoval = printer }) {
+                        Icon(Icons.Default.Delete, "Remove ${printer.nickname}", modifier = Modifier.size(20.dp))
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
@@ -324,7 +339,7 @@ private fun AddPrinterChoiceButton(
 }
 
 internal fun buildPrinterSubtitle(printer: Printer): String = when (printer.kind) {
-    PrinterKind.MOONRAKER -> printer.moonrakerUrl.ifBlank { "(no URL set)" }
+    PrinterKind.MOONRAKER -> printer.moonrakerUrl.ifBlank { "Offline · No printer address" }
     PrinterKind.ELEGOO_CC1 -> "Centauri Carbon 1 - ${printer.host?.url.orEmpty()}"
     PrinterKind.OCTOPRINT -> "OctoPrint - ${printer.host?.url.orEmpty()}"
     PrinterKind.BAMBU_LAN -> {
