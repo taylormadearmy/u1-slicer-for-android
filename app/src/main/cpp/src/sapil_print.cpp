@@ -1,6 +1,9 @@
 #include "../include/sapil.h"
 #include "sapil_internal.h"
 #include "sapil_diagnostics.h"
+#ifdef ANDROID_ORCA_ENGINE
+#include "android_orca_version.h"
+#endif
 #include <atomic>
 #include <thread>
 #include <chrono>
@@ -161,7 +164,11 @@ SlicerEngine::~SlicerEngine() {
 }
 
 std::string SlicerEngine::getCoreVersion() const {
-    return "Snapmaker Orca 2.2.4 (Android ARM64)";
+#ifdef ANDROID_ORCA_ENGINE
+    return ANDROID_ORCA_VERSION;
+#else
+    return "PrusaSlicer " SLIC3R_VERSION " (Android ARM64)";
+#endif
 }
 
 // Map SliceConfig to OrcaSlicer DynamicPrintConfig

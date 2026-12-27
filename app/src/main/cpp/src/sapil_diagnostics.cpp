@@ -1,4 +1,7 @@
 #include "../include/sapil.h"
+#ifdef ANDROID_ORCA_ENGINE
+#include "android_orca_version.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -17,7 +20,11 @@ namespace {
 std::mutex g_diag_mutex;
 std::string g_diag_output_path;
 std::string g_native_generation;
+#ifdef ANDROID_ORCA_ENGINE
+std::string g_native_build_id = ANDROID_ORCA_VERSION;
+#else
 std::string g_native_build_id = std::string(SLIC3R_VERSION_FULL) + "/" + std::string(SLIC3R_BUILD_TIME);
+#endif
 bool g_native_init_flushed = false;
 constexpr size_t kMaxHistoryLines = 200;
 constexpr size_t kMaxTraceEntries = 160;

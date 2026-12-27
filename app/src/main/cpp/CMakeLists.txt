@@ -28,6 +28,20 @@ set(ABI_DIR "${ANDROID_ABI}")
 
 if(SLICER_BACKEND STREQUAL "orca")
     set(PRUSA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/orcaslicer")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(PROVENANCE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../scripts/native_provenance.py")
+    set(ENGINE_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/engine-source.json")
+    set(ENGINE_HEADER "${CMAKE_CURRENT_BINARY_DIR}/android_orca_version.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${PRUSA_DIR}/version.inc" "${PRUSA_DIR}/src/common_func/common_func.hpp" "${PROVENANCE_SCRIPT}")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${PROVENANCE_SCRIPT}" --output "${ENGINE_MANIFEST}"
+        COMMAND_ERROR_IS_FATAL ANY)
+    file(READ "${ENGINE_MANIFEST}" ENGINE_JSON)
+    string(JSON SLIC3R_VERSION GET "${ENGINE_JSON}" SLIC3R_VERSION)
+    string(JSON Snapmaker_VERSION GET "${ENGINE_JSON}" Snapmaker_VERSION)
+    set(SLIC3R_VERSION_FULL "${Snapmaker_VERSION}-sm-android")
+    set(SLIC3R_BUILD_ID "${Snapmaker_VERSION}")
+    string(TIMESTAMP SLIC3R_BUILD_TIME "%Y%m%d" UTC)
     # Snapmaker Orca 2.x moved bundled deps from src/ to deps_src/
     set(BUNDLED_DIR "${PRUSA_DIR}/deps_src")
 else()
@@ -140,11 +154,11 @@ if(SLICER_BACKEND STREQUAL "orca")
     # Only for C++ files (C files would fail on C++ headers)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-include${CMAKE_CURRENT_SOURCE_DIR}/extern/android_compat.h>")
     add_compile_definitions(
-        SLIC3R_VERSION="2.2.0"
-        SLIC3R_VERSION_FULL="2.2.0-sm-android"
-        SLIC3R_BUILD_ID="android-arm64"
+        SLIC3R_VERSION="${SLIC3R_VERSION}"
+        SLIC3R_VERSION_FULL="${SLIC3R_VERSION_FULL}"
+        SLIC3R_BUILD_ID="${SLIC3R_BUILD_ID}"
         ORCA_CHECK_GCODE_PLACEHOLDERS=0
-        SLIC3R_BUILD_TIME="20260305"
+        SLIC3R_BUILD_TIME="${SLIC3R_BUILD_TIME}"
         # Disable OpenVDB-dependent code paths
         SLIC3R_OPENVDB=0
     )
@@ -191,7 +205,7 @@ include_directories("${EXTERN_DIR}/eigen/include")
 # with defaulted move constructors that have no memory barriers on ARM64).
 # Non-shimmed headers (data structures, allocators, mutexes, task_group) fall
 # through to real TBB — they work correctly in single-threaded execution.
-include_directories(BEFORE "${EXTERN_DIR}/tbb_serial")
+include_directories(BEFORE "${CMAKE_CURRENT_SOURCE_DIR}/extern/tbb_serial")
 include_directories("${EXTERN_DIR}/tbb/include")
 link_directories("${EXTERN_DIR}/tbb/lib/${ABI_DIR}")
 
@@ -521,11 +535,6 @@ endif()
 if(SLICER_BACKEND STREQUAL "orca")
     set(SLIC3R_APP_NAME "SnapmakerOrcaSlicer")
     set(SLIC3R_APP_KEY "SnapmakerOrcaSlicer")
-    set(SLIC3R_VERSION "2.2.4")
-    set(Snapmaker_VERSION "2.2.4")
-    set(SLIC3R_VERSION_FULL "2.2.4-sm-android")
-    set(SLIC3R_BUILD_ID "android-arm64")
-    set(SLIC3R_BUILD_TIME "20260306")
     set(BBL_RELEASE_TO_PUBLIC 0)
     set(BBL_INTERNAL_TESTING 0)
     set(ORCA_CHECK_GCODE_PLACEHOLDERS 0)
@@ -1134,6 +1143,22 @@ add_library(prusaslicer-jni SHARED
     src/sapil_bambu_objects.cpp
     src/sapil_bambu_volume_map.cpp
 )
+
+if(SLICER_BACKEND STREQUAL "orca")
+    # Keep the baseline gitlink buildable during isolated candidate evaluation.
+    if(EXISTS "${LIBSLIC3R_DIR}/GCode/WipeTowerHelper.cpp")
+        target_sources(libslic3r PRIVATE
+            ${LIBSLIC3R_DIR}/GCode/ExtrusionProcessor.cpp
+            ${LIBSLIC3R_DIR}/GCode/WipeTowerHelper.cpp
+            ${LIBSLIC3R_DIR}/ProjectSchemaVersion.cpp)
+    endif()
+    add_custom_target(orca_identity
+        COMMAND "${Python3_EXECUTABLE}" "${PROVENANCE_SCRIPT}" --output "${ENGINE_MANIFEST}"
+                --header "${ENGINE_HEADER}" --build "${CMAKE_CURRENT_BINARY_DIR}"
+        BYPRODUCTS "${ENGINE_HEADER}" VERBATIM)
+    add_dependencies(prusaslicer-jni orca_identity)
+    target_compile_definitions(prusaslicer-jni PRIVATE ANDROID_ORCA_ENGINE)
+endif()
 
 target_include_directories(prusaslicer-jni PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
