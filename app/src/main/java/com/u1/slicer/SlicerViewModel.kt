@@ -86,7 +86,8 @@ import com.u1.slicer.machine.resolveU1SliceDiameter
 import com.u1.slicer.data.U1NozzleConfiguration
 import com.u1.slicer.machine.machineGcodeForSlice
 import com.u1.slicer.machine.resolveActiveMachineSliceConfig
-import org.json.JSONObject
+import com.u1.slicer.data.BackupOperation
+import com.u1.slicer.data.RestorePlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -8024,108 +8025,60 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun exportBackupAsync(onResult: (String) -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cfg = _config.value
-            val overrides = slicingOverrides.value
+    internal val backup = BackupOperation(viewModelScope)
+
+    fun exportBackup(uri: Uri) {
+        backup.export({ getApplication<Application>().contentResolver.openOutputStream(uri, "wt") }) {
             val profiles = filamentDao.getAll().first()
             val profileMap = profiles.associateBy { it.id }
-            val cookies = settingsRepo.makerWorldCookies.first()
-            val printersConfig = container.printersRepository.config.first()
-            // Build filament-name-resolved extruder presets for the active printer
+            val printers = container.printersRepository.config.first()
             val presets = extruderPresets.value
-            val resolvedPresetsConfig = if (printersConfig != null) {
-                val resolvedPresets = presets.map { p ->
-                    p // filamentProfileId is preserved; name resolution is done at export
-                }
-                val active = printersConfig.active.copy(extruderPresets = resolvedPresets)
-                com.u1.slicer.data.PrintersConfig(
-                    printers = printersConfig.printers.map { if (it.id == active.id) active else it },
-                    activeId = printersConfig.activeId,
-                )
-            } else printersConfig
-            val processProfilesConfig = container.processProfilesRepository.config.first()
-            val json = SettingsBackup.export(
-                cfg, overrides, resolvedPresetsConfig?.active?.moonrakerUrl ?: "", presets, profiles,
+            val resolved = printers?.copy(printers = printers.printers.map {
+                if (it.id == printers.activeId) it.copy(extruderPresets = presets) else it
+            })
+            SettingsBackup.export(
+                _config.value, slicingOverrides.value, resolved?.active?.moonrakerUrl ?: "", presets, profiles,
                 filamentNameResolver = { id -> profileMap[id]?.name },
-                makerWorldCookies = cookies,
-                printersConfig = resolvedPresetsConfig,
-                processProfilesConfig = processProfilesConfig.takeIf { it.profiles.isNotEmpty() },
+                printersConfig = resolved,
+                processProfilesConfig = container.processProfilesRepository.config.first().takeIf { it.profiles.isNotEmpty() },
             )
-            onResult(json)
         }
     }
 
-    fun importBackup(json: String, onImported: (hasPrinterUrl: Boolean) -> Unit = {}) {
+    fun previewBackup(uri: Uri) {
+        backup.preview { getApplication<Application>().contentResolver.openInputStream(uri) }
+    }
+
+    fun confirmBackup() = backup.confirm(::applyBackup)
+
+    // Debug command receiver supplies JSON directly.
+    fun importBackup(json: String) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val data = SettingsBackup.import(json)
-                data.sliceConfig?.let {
-                    val normalized = normalizeImportedSliceConfig(it)
-                    _config.value = normalized
-                    settingsRepo.saveSliceConfig(normalized)
-                }
-                data.slicingOverrides?.let {
-                    settingsRepo.saveSlicingOverrides(it)
-                }
-                data.makerWorldCookies?.let {
-                    settingsRepo.saveMakerWorldCookies(it)
-                }
-                // Insert filament profiles first so we can resolve names → IDs.
-                // Skip profiles whose name already exists to prevent duplicates on repeated imports.
-                val nameToId = mutableMapOf<String, Long>()
-                data.filamentProfiles?.let { profiles ->
-                    val existingByName = filamentDao.getAll().first().associateBy { it.name }
-                    profiles.forEach { profile ->
-                        val existing = existingByName[profile.name]
-                        if (existing == null) {
-                            val newId = filamentDao.insert(profile)
-                            nameToId[profile.name] = newId
-                        } else {
-                            nameToId[profile.name] = existing.id
-                        }
-                    }
-                }
-                // Restore the full printers config (v2) or legacy single-printer (v1 migrated).
-                val hasPrinterUrl: Boolean
-                if (data.printersConfig != null) {
-                    hasPrinterUrl = data.printersConfig.printers.any { it.moonrakerUrl.isNotBlank() }
-                    // Resolve filament profile names to new IDs on each printer's extruder presets.
-                    // The extruderPresets in the JSON use the legacy slot-based format; re-parse them
-                    // from the raw JSON so we can apply filamentProfileName resolution.
-                    val root = JSONObject(json)
-                    val presetsArr = root.optJSONArray("extruderPresets")
-                    val resolvedActivePrinter = if (presetsArr != null) {
-                        val parsed = SettingsBackup.parseExtruderPresetsWithNames(presetsArr)
-                        val resolved = parsed.map { p ->
-                            val resolvedId = p.filamentProfileName?.let { nameToId[it] }
-                            p.preset.copy(filamentProfileId = resolvedId)
-                        }
-                        data.printersConfig.active.copy(extruderPresets = resolved)
-                    } else data.printersConfig.active
-                    val resolvedConfig = com.u1.slicer.data.PrintersConfig(
-                        printers = data.printersConfig.printers.map {
-                            if (it.id == resolvedActivePrinter.id) resolvedActivePrinter else it
-                        },
-                        activeId = data.printersConfig.activeId,
-                    )
-                    container.printersRepository.replace(resolvedConfig)
-                    // Keep legacy settingsRepo.printerUrl in sync for any code still reading it.
-                    settingsRepo.savePrinterUrl(resolvedActivePrinter.moonrakerUrl)
-                    settingsRepo.saveExtruderPresets(resolvedActivePrinter.extruderPresets)
-                } else {
-                    hasPrinterUrl = false
-                }
-                // F87: restore process profiles + active selection.
-                data.processProfilesConfig?.let { ppCfg ->
-                    container.processProfilesRepository.replace(ppCfg)
-                }
-                Log.i("SlicerVM", "Settings backup imported successfully")
-                onImported(hasPrinterUrl)
-            } catch (e: Exception) {
-                Log.e("SlicerVM", "Failed to import backup: ${e.message}", e)
+                applyBackup(RestorePlan.parse(json))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Log.e("SlicerVM", "Backup command failed")
             }
         }
+    }
+
+    private suspend fun applyBackup(plan: RestorePlan) {
+        val data = plan.data
+        val printers = plan.mergeFilaments(filamentDao.getAll().first(), filamentDao::insert)
+        data.sliceConfig?.let {
+            val normalized = normalizeImportedSliceConfig(it)
+            settingsRepo.saveSliceConfig(normalized)
+            _config.value = normalized
+        }
+        data.slicingOverrides?.let { settingsRepo.saveSlicingOverrides(it) }
+        printers?.let {
+            container.printersRepository.replace(it)
+            settingsRepo.savePrinterUrl(it.active.moonrakerUrl)
+            settingsRepo.saveExtruderPresets(it.active.extruderPresets)
+        }
+        data.processProfilesConfig?.let { container.processProfilesRepository.replace(it) }
     }
 
     // F89: capture a SessionState snapshot from the current ViewModel state.

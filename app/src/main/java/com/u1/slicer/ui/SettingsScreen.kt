@@ -640,60 +640,41 @@ fun SettingsScreen(
             }
 
             // ---- Backup & Restore ----
-            var backupStatus by remember { mutableStateOf<String?>(null) }
-
+            val backupStatus by viewModel.backup.status.collectAsState()
             val exportLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.CreateDocument("application/json")
-            ) { uri: Uri? ->
-                if (uri != null) {
-                    viewModel.exportBackupAsync { json ->
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(json.toByteArray())
-                            backupStatus = "Settings exported"
-                        }
-                    }
-                }
-            }
-
+            ) { uri: Uri? -> uri?.let(viewModel::exportBackup) ?: viewModel.backup.reset() }
             val importLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.GetContent()
-            ) { uri: Uri? ->
-                if (uri != null) {
-                    val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
-                    if (json != null) {
-                        viewModel.importBackup(json) { hasPrinterUrl ->
-                            if (hasPrinterUrl && printerViewModel != null) {
-                                printerViewModel.testConnection()
-                            }
-                        }
-                        backupStatus = "Settings imported"
-                    }
-                }
-            }
+            ) { uri: Uri? -> uri?.let(viewModel::previewBackup) ?: viewModel.backup.reset() }
 
             SettingsSection("Backup & Restore") {
+                val privacy = "Backups include printer addresses. Sign-in data and printer credentials are excluded, even when restoring older files. Sign in to MakerWorld on new devices and re-enter printer credentials after restore."
+                Text(privacy, style = MaterialTheme.typography.bodySmall)
                 Button(
-                    onClick = { exportLauncher.launch("u1-slicer-backup.json") },
+                    enabled = !backupStatus.busy,
+                    onClick = {
+                        viewModel.backup.reset()
+                        exportLauncher.launch("u1-slicer-backup.json")
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) { Text("Export Settings") }
 
                 OutlinedButton(
-                    onClick = { importLauncher.launch("application/json") },
+                    enabled = !backupStatus.busy,
+                    onClick = {
+                        viewModel.backup.reset()
+                        importLauncher.launch("application/json")
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) { Text("Import Settings") }
 
-                if (backupStatus != null) {
-                    Text(
-                        backupStatus!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                BackupFeedback(backupStatus, privacy, viewModel.backup::reset, viewModel::confirmBackup)
+            }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-
+            SettingsSection("Diagnostics & recovery") {
                 OutlinedButton(
                     onClick = onShareDiagnostics,
                     modifier = Modifier.fillMaxWidth(),
@@ -927,4 +908,27 @@ private fun MakerWorldModeDialog(onDismiss: () -> Unit) {
             }
         }
     )
+}
+
+@Composable
+internal fun BackupFeedback(
+    backupStatus: com.u1.slicer.data.BackupStatus,
+    privacy: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    if (backupStatus.message.isNotEmpty()) Text(backupStatus.message)
+    backupStatus.preview?.let { plan ->
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Import settings?") },
+            text = { Text(plan.summary + "\n\n" + privacy) },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirm) { Text("Import") }
+            }
+        )
+    }
 }

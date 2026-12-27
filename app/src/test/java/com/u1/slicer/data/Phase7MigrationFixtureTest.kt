@@ -105,7 +105,11 @@ class Phase7MigrationFixtureTest {
         assertEquals("0.16", processes.profiles[0].keys["layer_height"])
 
         val roundTripped = SettingsBackup.import(SettingsBackup.export(imported))
-        assertEquals(config, roundTripped.printersConfig)
+        val portable = config.copy(printers = config.printers.map {
+            it.copy(bambu = it.bambu?.copy(accessCode = "", serial = ""))
+        })
+        assertEquals(portable, roundTripped.printersConfig)
+        assertFalse(SettingsBackup.export(imported).contains("fixture-only-access-code"))
         assertEquals(filaments, roundTripped.filamentProfiles)
         assertEquals(overrides, roundTripped.slicingOverrides)
         assertEquals(processes, roundTripped.processProfilesConfig)

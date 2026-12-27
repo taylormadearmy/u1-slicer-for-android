@@ -16,23 +16,25 @@ import org.junit.Test
 class SettingsBackupTest {
 
     @Test
-    fun `backup preserves host credentials under PrusaSlicer keys`() {
+    fun `portable backup keeps host but excludes credentials and session`() {
         val printer = Printer(
             id = "prusa",
             nickname = "PrusaLink",
             hostType = HostType.PRUSALINK,
             moonrakerUrl = "http://prusa.local",
-            apiKey = "api",
-            username = "user",
-            password = "pass",
+            apiKey = "dummy-key",
+            username = "dummy-user",
+            password = "dummy-pass",
         )
         val json = SettingsBackup.export(SettingsBackup.BackupData(null, null,
-            PrintersConfig(listOf(printer), printer.id), null))
+            PrintersConfig(listOf(printer), printer.id), null, makerWorldCookies = "dummy-cookie"))
         val record = JSONObject(json).getJSONArray("printers").getJSONObject(0)
         assertEquals("prusalink", record.getString("host_type"))
         assertEquals("http://prusa.local", record.getString("print_host"))
-        assertEquals("api", record.getString("printhost_apikey"))
-        assertEquals(printer, requireNotNull(SettingsBackup.import(json).printersConfig).active)
+        assertFalse(json.contains("dummy-"))
+        assertFalse(record.has("printhost_apikey"))
+        assertEquals(printer.copy(apiKey = null, username = null, password = null),
+            requireNotNull(SettingsBackup.import(json).printersConfig).active)
     }
 
     @Test

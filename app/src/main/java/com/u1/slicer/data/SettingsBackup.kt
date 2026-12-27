@@ -18,6 +18,27 @@ object SettingsBackup {
 
     private const val VERSION = 3
 
+    // Include embedded machine and process settings, plus v1 mirrors.
+    internal fun stripConnectionSecrets(value: Any) {
+        when (value) {
+            is JSONArray -> for (i in 0 until value.length()) stripConnectionSecrets(value.get(i))
+            is JSONObject -> for (key in value.keys().asSequence().toList()) {
+                when (key.lowercase().replace("_", "")) {
+                    "makerworldcookies", "printhostapikey", "printhostuser", "printhostpassword",
+                    "apikey", "username", "password", "accesstoken", "refreshtoken" -> value.remove(key)
+                    "accesscode", "serial" -> value.put(key, "") // required by legacy Bambu readers
+                    "ip", "url", "printhost", "moonrakerurl", "printerurl" -> {
+                        val address = value.getString(key).substringBefore('?').substringBefore('#')
+                        val scheme = address.substringBefore("://", "")
+                        val host = address.substringAfter("://").substringAfterLast('@')
+                        value.put(key, if (scheme.isEmpty()) host else "$scheme://$host")
+                    }
+                    else -> stripConnectionSecrets(value.get(key))
+                }
+            }
+        }
+    }
+
     data class BackupData(
         val sliceConfig: SliceConfig?,
         val slicingOverrides: SlicingOverrides?,
@@ -105,7 +126,6 @@ object SettingsBackup {
         data.filamentProfiles?.let { profiles ->
             root.put("filamentProfiles", exportFilamentProfiles(profiles))
         }
-        data.makerWorldCookies?.let { if (it.isNotEmpty()) root.put("makerWorldCookies", it) }
 
         // F87: process profiles. Absent when not in use, so v3 backups are still backwards-compatible.
         data.processProfilesConfig?.let { ppCfg ->
@@ -120,7 +140,17 @@ object SettingsBackup {
         data.printersConfig?.let { cfg ->
             // v2 schema: full list
             val arr = JSONArray()
-            cfg.printers.forEach { arr.put(Printer.toJsonObject(it)) }
+            val names = data.filamentProfiles.orEmpty().associate { it.id to it.name }
+            cfg.printers.forEach { printer ->
+                val record = Printer.toJsonObject(printer)
+                val slots = record.getJSONArray("extruderPresets")
+                printer.extruderPresets.forEachIndexed { index, preset ->
+                    preset.filamentProfileId?.let { names[it] }?.let {
+                        slots.getJSONObject(index).put("filamentProfileName", it)
+                    }
+                }
+                arr.put(record)
+            }
             root.put("printers", arr)
             root.put("activePrinterId", cfg.activeId)
             // v1 rollback compat: mirror the active printer's URL + presets into legacy fields
@@ -129,11 +159,12 @@ object SettingsBackup {
             root.put("extruderPresets", exportExtruderPresets(active.extruderPresets))
         }
 
+        stripConnectionSecrets(root)
         return root.toString(2)
     }
 
     /**
-     * Legacy export signature used by [com.u1.slicer.SlicerViewModel.exportBackupAsync].
+     * Legacy export signature. Session cookies are ignored.
      * Builds a [BackupData] and delegates to [export].
      */
     fun export(
@@ -167,14 +198,8 @@ object SettingsBackup {
             sliceConfig = sliceConfig,
             slicingOverrides = slicingOverrides,
             printersConfig = cfg,
-            filamentProfiles = filamentProfiles.map { p ->
-                // Resolve filament profile names for name-linking round-trips.
-                // We cannot store names back into the FilamentProfile data class here
-                // because that field doesn't exist; the resolver is used in exportExtruderPresets.
-                p
-            },
+            filamentProfiles = filamentProfiles,
             processProfilesConfig = processProfilesConfig,
-            makerWorldCookies = makerWorldCookies.takeIf { it.isNotEmpty() },
         )
 
         // We need to honour filamentNameResolver on extruder presets in the legacy JSON path.
@@ -183,6 +208,32 @@ object SettingsBackup {
         val presetsArr = exportExtruderPresetsWithNames(extruderPresets, filamentNameResolver)
         root.put("extruderPresets", presetsArr)
         return root.toString(2)
+    }
+
+    // The storage readers accept missing fields for migration. Reject malformed
+    // supplied settings before those readers can silently substitute defaults.
+    internal fun validateSettings(root: JSONObject) {
+        fun checkFields(input: JSONObject, schema: JSONObject) {
+            val fields = input.keys().asSequence().filter { schema.has(it) }.toList()
+            require(fields.isNotEmpty())
+            for (key in fields) {
+                val value = input.get(key)
+                when (val expected = schema.get(key)) {
+                    is Number -> require(value is Number && value.toFloat().isFinite())
+                    is Boolean -> require(value is Boolean)
+                    is String -> require(value is String)
+                    is JSONObject -> {
+                        require(value is JSONObject)
+                        checkFields(value, expected)
+                        if (expected.has("mode")) OverrideMode.valueOf(value.getString("mode"))
+                    }
+                }
+            }
+        }
+        if (root.has("sliceConfig")) checkFields(root.getJSONObject("sliceConfig"), exportSliceConfig(SliceConfig()))
+        if (root.has("slicingOverrides")) {
+            checkFields(root.getJSONObject("slicingOverrides"), JSONObject(SlicingOverrides().toJson()))
+        }
     }
 
     private fun exportSliceConfig(cfg: SliceConfig): JSONObject {
