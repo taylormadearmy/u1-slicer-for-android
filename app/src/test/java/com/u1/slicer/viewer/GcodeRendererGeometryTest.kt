@@ -40,6 +40,22 @@ class GcodeRendererGeometryTest {
     private fun pack(gcode: ParsedGcode) =
         GcodeSegmentPacker.pack(gcode, extruderPalette, featurePalette)
 
+    @Test fun newerUploadSurvivesPackingAndInvalidatesPostedReadyCallback() {
+        val uploads = GcodeUploads()
+        val model = makeGcode()
+        uploads.submit(model)
+        val first = uploads.take()!!
+        assertFalse(uploads.hasPending())
+        // A colour change can resubmit the same parsed instance.
+        uploads.submit(model)
+        assertTrue(uploads.hasPending())
+        val second = uploads.take()!!
+        assertFalse(uploads.isCurrent(first))
+        assertTrue(uploads.isCurrent(second))
+        assertSame(model, second.gcode)
+        assertNull(uploads.take())
+    }
+
     // --- Color encoding ---
 
     @Test

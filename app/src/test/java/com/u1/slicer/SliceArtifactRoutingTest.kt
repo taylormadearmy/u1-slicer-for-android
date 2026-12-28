@@ -312,10 +312,13 @@ class SliceArtifactRoutingTest {
         assertTrue(src.contains("buildSliceArtifact("))
         val packaging = src.indexOf("val preparedBambuArtifact")
         val sliceComplete = src.indexOf(
-            "_state.value = SlicerState.SliceComplete(result)",
+            "_state.value = SlicerState.SliceComplete(",
             startIndex = packaging,
         )
         assertTrue("Bambu packaging must start before SliceComplete exposes upload", packaging >= 0)
-        assertTrue("SliceComplete must not precede Bambu project publication", sliceComplete > packaging)
+        val durable = src.indexOf("sliceJobDao.updateGcodePath(", packaging)
+        val publication = src.indexOf("_latestSliceArtifact.value = artifact", packaging)
+        assertTrue("Job storage must finish before publishing the artifact", durable > packaging && publication > durable)
+        assertTrue("SliceComplete must not precede Bambu project publication", sliceComplete > publication)
     }
 }

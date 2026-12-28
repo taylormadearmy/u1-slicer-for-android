@@ -40,6 +40,17 @@ class SessionStateTest {
         gcodeToolSpace = gcodeToolSpace,
     )
 
+    @Test fun previewFirstRequiresACompletedJobAndNoEditsSkippedBySilentLoad() {
+        val simple = sampleSession(additionalFiles = emptyList(), wasSliceComplete = true)
+        assertTrue(simple.canRestorePreviewFirst())
+        assertFalse(simple.copy(sliceJobId = null).canRestorePreviewFirst())
+        assertFalse(simple.copy(wasSliceComplete = false).canRestorePreviewFirst())
+        assertFalse(sampleSession(wasSliceComplete = true).canRestorePreviewFirst())
+        assertFalse(simple.copy(adaptiveLayerHeight = AdaptiveLayerHeightState(
+            mode = AdaptiveLayerHeightState.Mode.ADAPTIVE,
+        )).canRestorePreviewFirst())
+    }
+
     @Test
     fun toJson_fromJson_roundTrip_basicFields() {
         val src = sampleSession()

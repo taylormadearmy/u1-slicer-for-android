@@ -92,6 +92,9 @@ import com.u1.slicer.data.BackupOperation
 import com.u1.slicer.data.RestorePlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
@@ -592,6 +595,21 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
      * load coroutine still matches the current token.
      */
     private val modelLoadGeneration = AtomicLong(0)
+    private val modelImport = LatestTask()
+    private val importMutex = Mutex()
+
+    // Imports reuse workspace filenames. A cancelled blocking copy must finish
+    // before the next import cleans the directory or writes the same file.
+    private fun launchModelImport(block: suspend CoroutineScope.() -> Unit) {
+        modelImport.launch(viewModelScope) {
+            withContext(Dispatchers.IO) {
+                importMutex.withLock {
+                    ensureActive()
+                    block()
+                }
+            }
+        }
+    }
 
     /**
      * Phase 2 (2026-04-28, post-adversarial-review) — synchronous
@@ -609,13 +627,17 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
      * the review's "synchronously clear at the start of every load"
      * recommendation.
      */
-    private fun beginNewModelLoad(): Long {
+    private fun beginNewModelLoad(preservePreview: Boolean = false): Long {
+        modelImport.cancel()
+        jobPreview.cancel()
+        slicingJob?.cancel()
+        selectPlateJob?.cancel()
         val generation = modelLoadGeneration.incrementAndGet()
         // Resume installs the saved file's remaps before loading it. Other imports,
         // including Smart Paint output, have a new canonical colour index space.
         if (!restoreInProgress) _canonicalColourRemaps.value = emptyList()
         _canonicalFilamentList.value = null
-        _sliceMixToolSpace.value = false
+        if (!preservePreview) _sliceMixToolSpace.value = false
         _h2dFilamentNozzleAssignments.value = emptyList()
         canonicalCacheSourcePath = null
         _filamentOverrides.value = emptyMap()
@@ -2950,6 +2972,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     // Tracks the in-flight slice coroutine so a plate switch can cancel it before it writes
     // SliceComplete/Error and overwrites the Loading state set by selectPlate().
     private var slicingJob: Job? = null
+    private val jobPreview = LatestTask()
     // Original Bambu file's project_settings.config, parsed before process() strips it.
     // Used by embedProfile() so the file's own settings (enable_support, etc.) survive
     // through the sanitize→embed→extractPlate→restructure→re-embed pipeline.
@@ -3509,7 +3532,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         // path missing the override-clear; without it, file A's
         // per-filament overrides could silently apply to file B.
         val loadGeneration = beginNewModelLoad()
-        viewModelScope.launch(Dispatchers.IO) {
+        launchModelImport launch@{
             val longOpCtx = beginLongOp("Loading model")
             try {
             try {
@@ -3534,8 +3557,10 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 // when the source URI points to our own FileProvider
                 val tmpFile = File(transientCacheDir(), "import_${System.currentTimeMillis()}")
                 try {
-                    tmpFile.outputStream().use { inputStream.copyTo(it) }
+                    inputStream.use { input -> tmpFile.outputStream().use { input.copyTo(it) } }
+                    ensureActive()
                     tmpFile.copyTo(file, overwrite = true)
+                    ensureActive()
                 } finally {
                     tmpFile.delete()
                 }
@@ -3645,12 +3670,17 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     file
                 }
 
+                ensureActive()
                 currentModelFile = fileToLoad
                 loadNativeModel(fileToLoad)
                 firstBambuPlateId?.let { recoveryPlateId = it }
                 markSessionDirty()
             } catch (e: Throwable) {
-                NativeLibrary.previewMutex.withLock { native.clearModel() }
+                ensureActive()
+                NativeLibrary.previewMutex.withLock {
+                    ensureActive()
+                    native.clearModel()
+                }
                 _state.value = SlicerState.Error("Error: ${e.message}")
             }
             } finally {
@@ -3715,6 +3745,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun loadMultipleModels(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        restoreSessionJob?.cancel()
         if (uris.size == 1) {
             loadModel(uris.first())
             return
@@ -3724,7 +3755,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val loadGeneration = beginNewModelLoad()
-        viewModelScope.launch(Dispatchers.IO) {
+        launchModelImport launch@{
             try {
                 val context = getApplication<Application>()
                 val workspaceDir = transientWorkspaceDir()
@@ -3802,8 +3833,11 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 Log.i("SlicerVM", "F77: combined ${result.placedParts.size} STL files into $combinedName (${result.totalTriangles} triangles)")
                 // Hand off to the normal single-file path; from here on the
                 // combined STL is just another model.
-                withContext(Dispatchers.Main) { loadModelFromFile(combinedFile) }
+                withContext(Dispatchers.Main) {
+                    if (isCurrentModelLoad(loadGeneration)) loadModelFromFile(combinedFile)
+                }
             } catch (e: Exception) {
+                ensureActive()
                 Log.e("SlicerVM", "F77 multi-file load failed", e)
                 _state.value = SlicerState.Error("Multi-file load failed: ${e.message ?: e.javaClass.simpleName}")
             }
@@ -4065,8 +4099,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         // cache at the start of every load so file A's overrides /
         // canonical-list don't silently apply to file B (the adversarial
         // review's cross-load leak).
-        val loadGeneration = beginNewModelLoad()
-        viewModelScope.launch(Dispatchers.IO) {
+        val loadGeneration = beginNewModelLoad(preservePreview = silent)
+        launchModelImport launch@{
             val longOpCtx = beginLongOp("Loading model")
             try {
             try {
@@ -4101,6 +4135,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     copied
                 }
 
+                ensureActive()
                 rawInputFile = sourceFile
                 recoveryPlateId = -1
                 diagnostics.recordEvent(
@@ -4206,12 +4241,17 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     sourceFile
                 }
 
+                ensureActive()
                 currentModelFile = fileToLoad
                 loadNativeModel(fileToLoad, silent = silent)
                 firstBambuPlateId?.let { recoveryPlateId = it }
                 markSessionDirty()
             } catch (e: Throwable) {
-                NativeLibrary.previewMutex.withLock { native.clearModel() }
+                ensureActive()
+                NativeLibrary.previewMutex.withLock {
+                    ensureActive()
+                    native.clearModel()
+                }
                 if (!silent) {
                     _state.value = SlicerState.Error("Error: ${e.message}")
                 } else {
@@ -4228,6 +4268,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
      * Called when user selects a plate from the multi-plate dialog.
      */
     fun selectPlate(plateId: Int, silent: Boolean = false) {
+        jobPreview.cancel()
         selectPlateJob?.cancel()
         slicingJob?.cancel()
         _showPlateSelector.value = false
@@ -4485,6 +4526,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         // plateIdx = -1 (the default) preserves the legacy loadModel(path) behaviour.
         val nativeLoadT0 = System.currentTimeMillis()
         val success = NativeLibrary.previewMutex.withLock {
+            currentCoroutineContext().ensureActive()
             Log.i("LoadTiming", "native.loadModel start plateIdx=$plateIdx file=${file.name} sizeBytes=${file.length()}")
             if (plateIdx >= 0) {
                 native.loadModelForPlate(file.absolutePath, plateIdx)
@@ -4492,6 +4534,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 native.loadModel(file.absolutePath)
             }
         }
+        currentCoroutineContext().ensureActive()
         val nativeLoadMs = System.currentTimeMillis() - nativeLoadT0
         Log.i("LoadTiming", "native.loadModel elapsed=${nativeLoadMs}ms plateIdx=$plateIdx file=${file.name} sizeBytes=${file.length()}")
         diagnostics.recordEvent(
@@ -6249,6 +6292,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startSlicing() {
+        if (slicingJob?.isCompleted == false) return
+        jobPreview.cancel()
         if (!com.u1.slicer.slice.isLocalSliceAvailable(
                 activePrinter = activePrinterForSlicing.value,
             )
@@ -6355,7 +6400,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     // remount InlineModelPreview against the stale native state and produce
                     // wrong preview colours on the new plate.
                     val cur = _state.value
-                    if (cur !is SlicerState.Loading && cur !is SlicerState.Idle) {
+                    if (coroutineContext[Job]?.isActive == true && cur !is SlicerState.Loading && cur !is SlicerState.Idle) {
                         if (pct > maxPct) maxPct = pct
                         _state.value = SlicerState.Slicing(maxPct, stage)
                         LongOpService.update(context, maxPct, stage)
@@ -7205,7 +7250,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                             "estimatedTimeSeconds" to result.estimatedTimeSeconds
                         )
                     )
-                    _excludeObjects.value = parseExcludeObjects(result.gcodePath)
+                    val excludeObjects = parseExcludeObjects(result.gcodePath)
                     // Inject preview thumbnails into G-code for Klipper/Moonraker.
                     // 3MF: extract preview image from ZIP. STL: fall back to GL capture bitmap.
                     try {
@@ -7232,8 +7277,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                         Log.w("SlicerVM", "Thumbnail injection failed (non-fatal): ${e.message}")
                     }
 
-                    _gcodePreview.value = native.getGcodePreview(50)
-                    setParsedGcodeWithRangeReset(outputValidation.parsedGcode)
+                    val preview = native.getGcodePreview(50)
                     settingsRepo.saveSliceConfig(_config.value)
                     // A Bambu project must be fully closed and atomically published before
                     // Preview exposes upload actions. Previously SliceComplete was emitted
@@ -7313,8 +7357,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         null
                     }
-                    _latestSliceArtifact.value = preparedBambuArtifact
-                    _state.value = SlicerState.SliceComplete(result)
+                    ensureActive()
                     // Save job to history. Copy source model to durable storage so it can be
                     // re-opened from the Jobs tab even after the transient workspace is cleared.
                     val cfg = _config.value
@@ -7376,15 +7419,11 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                             ),
                         )
                     )
-                    lastSliceJobId = jobId
-                    markSessionDirty()
                     // Copy gcode to durable per-job storage so Jobs "View G-code" always reads the
                     // correct file even after subsequent slices overwrite the transient output.gcode.
                     val durableGcode = copyGcodeToDurableJobDir(jobId, File(result.gcodePath))
                     if (durableGcode != null) {
                         sliceJobDao.updateGcodePath(jobId, durableGcode.absolutePath)
-                        // Also update local state so the current session uses the durable path.
-                        _state.value = SlicerState.SliceComplete(result.copy(gcodePath = durableGcode.absolutePath))
                     }
                     // Store the original (pre-embed) source file for F61 re-open.
                     // rawInputFile is the sanitized-but-not-embedded copy — reloading it via
@@ -7397,27 +7436,35 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                         sliceJobDao.updateSourcePath(jobId, durableSource.absolutePath)
                     }
                     val finalGcodeFile = durableGcode ?: File(result.gcodePath)
-                    if (preparedBambuArtifact == null) {
-                        _latestSliceArtifact.value = runCatching {
-                            buildSliceArtifact(
-                                target = target,
-                                sourceModelName = currentModelName.ifEmpty { "Unknown" },
-                                gcodeFile = finalGcodeFile,
-                                machineProfileFingerprint = if (target.family == SliceTargetFamily.GENERIC) genericMachineForSlice?.fingerprint else null,
-                                workingDir = context.cacheDir,
-                                plateId = recoveryPlateId.takeIf { it > 0 } ?: 1,
-                                filamentColours = artifactFilamentColours,
-                                bambuNozzleDiameter = targetAwareSliceConfig.nozzleDiameter,
-                                filamentTypes = targetAwareSliceConfig.filamentTypes
-                                    .toList()
-                                    .ifEmpty { listOf(targetAwareSliceConfig.filamentType) },
-                                filamentNozzleAssignments = if (target == SlicerTarget.BambuH2D) {
-                                    _h2dFilamentNozzleAssignments.value
-                                } else {
-                                    emptyList()
-                                },
-                            )
-                        }.getOrNull()
+                    val artifact = preparedBambuArtifact ?: runCatching {
+                        buildSliceArtifact(
+                            target = target,
+                            sourceModelName = currentModelName.ifEmpty { "Unknown" },
+                            gcodeFile = finalGcodeFile,
+                            machineProfileFingerprint = if (target.family == SliceTargetFamily.GENERIC) genericMachineForSlice?.fingerprint else null,
+                            workingDir = context.cacheDir,
+                            plateId = recoveryPlateId.takeIf { it > 0 } ?: 1,
+                            filamentColours = artifactFilamentColours,
+                            bambuNozzleDiameter = targetAwareSliceConfig.nozzleDiameter,
+                            filamentTypes = targetAwareSliceConfig.filamentTypes
+                                .toList()
+                                .ifEmpty { listOf(targetAwareSliceConfig.filamentType) },
+                            filamentNozzleAssignments = if (target == SlicerTarget.BambuH2D) {
+                                _h2dFilamentNozzleAssignments.value
+                            } else {
+                                emptyList()
+                            },
+                        )
+                    }.getOrNull()
+                    withContext(Dispatchers.Main) {
+                        _excludeObjects.value = excludeObjects
+                        _gcodePreview.value = preview
+                        setParsedGcodeWithRangeReset(outputValidation.parsedGcode)
+                        lastSliceJobId = jobId
+                        _latestSliceArtifact.value = artifact
+                        val completed = result.copy(gcodePath = finalGcodeFile.absolutePath)
+                        _state.value = SlicerState.SliceComplete(completed)
+                        markSessionDirty()
                     }
                 } else {
                     val errorMsg = result?.errorMessage ?: "Slicing failed"
@@ -7438,6 +7485,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
+                ensureActive()
                 Log.e("SlicerVM", "Unexpected error during slicing", e)
                 val errorMsg = e.message ?: e.javaClass.simpleName
                 if (isClipperError(errorMsg)) {
@@ -7918,29 +7966,34 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     // F60: parse saved G-code and set it as the active preview so the viewer can display it.
     // Returns true if the file existed and parsing was started, false if the file is missing.
     fun loadJobGcodeForViewer(job: SliceJob, onResult: (success: Boolean) -> Unit) {
-        if (!restoreInProgress) restoreSessionJob?.cancel()
-        viewModelScope.launch(Dispatchers.IO) {
-            val gcodeFile = File(job.gcodePath)
-            if (!gcodeFile.exists()) {
-                launch(Dispatchers.Main) { onResult(false) }
+        restoreSessionJob?.cancel()
+        jobPreview.launch(viewModelScope) {
+            val parsed = try {
+                withContext(Dispatchers.IO) {
+                    val file = File(job.gcodePath)
+                    if (!file.isFile) return@withContext null
+                    val (bedSizeX, bedSizeY) = activeBedDimensions()
+                    GcodeParser.parse(file, bedSizeX, bedSizeY)
+                }
+            } catch (e: Exception) {
+                ensureActive()
+                Log.e("SlicerVM", "Failed to parse job G-code", e)
+                null
+            }
+            if (parsed == null) {
+                onResult(false)
                 return@launch
             }
-            try {
-                _sliceMixToolSpace.value = false
-                val (bedSizeX, bedSizeY) = activeBedDimensions()
-                val parsed = GcodeParser.parse(gcodeFile, bedSizeX, bedSizeY)
-                setParsedGcodeWithRangeReset(parsed)
-                _sliceMixToolSpace.value = storedGcodeIsPhysical(job)
-                _latestSliceArtifact.value = sliceArtifactForJob(job)
-                _state.value = SlicerState.SliceComplete(sliceResultFromJob(job))
-                _sliceStale.value = false
-                _gcodePreview.value = ""
-                launch(Dispatchers.Main) { onResult(true) }
-            } catch (e: Exception) {
-                _sliceMixToolSpace.value = false
-                Log.e("SlicerVM", "Failed to parse job G-code: ${e.message}")
-                launch(Dispatchers.Main) { onResult(false) }
-            }
+            // A history preview does not belong to the open Prepare session.
+            lastSliceJobId = null
+            setParsedGcodeWithRangeReset(parsed)
+            _sliceMixToolSpace.value = storedGcodeIsPhysical(job)
+            _latestSliceArtifact.value = sliceArtifactForJob(job)
+            _excludeObjects.value = emptyList()
+            _sliceStale.value = false
+            _gcodePreview.value = ""
+            _state.value = SlicerState.SliceComplete(sliceResultFromJob(job))
+            onResult(true)
         }
     }
 
@@ -8081,6 +8134,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     // Returns null if there's nothing meaningful to save (no rawInputFile = no
     // loaded model). Pure read of existing fields; safe to call from any thread.
     private fun captureSessionSnapshot(): SessionState? {
+        if (restoreInProgress || _state.value is SlicerState.Loading) return null
         val raw = rawInputFile ?: return null
         return SessionState(
             modelName = currentModelName,
@@ -8099,7 +8153,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 SessionState.AdditionalFile(path = f.absolutePath, plateIdx = p)
             },
             sliceJobId = lastSliceJobId,
-            wasSliceComplete = _state.value is SlicerState.SliceComplete,
+            wasSliceComplete = _state.value is SlicerState.SliceComplete && !_sliceStale.value && lastSliceJobId != null,
             gcodeToolSpace = gcodeToolSpaceToDb(
                 if (_sliceMixToolSpace.value) GcodeToolSpace.PHYSICAL else GcodeToolSpace.CANONICAL
             ),
@@ -8121,7 +8175,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
 
     // F89: emit to the debounced save flow. Cheap; safe to call per-frame.
     private fun markSessionDirty() {
-        if (rawInputFile == null) return
+        if (restoreInProgress || rawInputFile == null) return
         sessionSaveFlow.tryEmit(Unit)
     }
 
@@ -8207,10 +8261,11 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 // Fast-path: past slicing AND the Room row + gcode file still exist.
                 // Skip the model reload, jump straight to SliceComplete + Preview.
-                if (saved.wasSliceComplete && saved.sliceJobId != null) {
+                if (saved.canRestorePreviewFirst()) {
                     val row = try {
                         sliceJobDao.getAll().first().firstOrNull { it.id == saved.sliceJobId }
                     } catch (e: Exception) {
+                        ensureActive()
                         Log.w("SlicerVM", "F89 fast-path: SliceJob lookup failed: ${e.message}")
                         null
                     }
@@ -8233,12 +8288,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** F89 fast-path: restore SliceComplete state directly from the Room row
-     *  without re-loading the native model. Cheap (sub-second). The user can
-     *  re-open from Jobs to get the model back into Prepare for re-slicing. */
+    /** Restore the same preview and export metadata on both session restore paths. */
     private suspend fun restoreSliceCompleteOnly(saved: SessionState, row: SliceJob) {
-        lastSliceJobId = row.id
-        currentModelName = saved.modelName
         // Parse the gcode file off the main thread so the Preview tab's 3D
         // InlineGcodePreview has its `parsedGcode.layers` to render. Without
         // this the Preview composable falls back to a near-empty card and
@@ -8250,16 +8301,24 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 GcodeParser.parse(gcodeFile, bedSizeX, bedSizeY)
             }
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             Log.w("SlicerVM", "F89 fast-path: gcode parse failed: ${e.message}")
             null
         }
+        val preview = withContext(Dispatchers.IO) {
+            runCatching {
+                gcodeFile.useLines { lines -> lines.take(50).joinToString("\n") }
+            }.getOrDefault("")
+        }
+        lastSliceJobId = row.id
+        currentModelName = saved.modelName
         setParsedGcodeWithRangeReset(parsed)
         _sliceMixToolSpace.value = saved.gcodeToolSpace?.let {
             gcodeToolSpaceFromDb(it) == GcodeToolSpace.PHYSICAL
         } ?: storedGcodeIsPhysical(row)
         _latestSliceArtifact.value = sliceArtifactForJob(row)
+        _gcodePreview.value = preview
         _state.value = SlicerState.SliceComplete(sliceResultFromJob(row))
-        _gcodePreview.value = ""
         _navigateEvents.tryEmit("preview")
         Log.i("SlicerVM", "F89 fast-path: restored SliceComplete for ${saved.modelName} (jobId=${row.id}, layers=${parsed?.layers?.size ?: 0})")
     }
@@ -8332,12 +8391,6 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 restoreImportedObjectPlacement(saved)
             } else if (positions != null && tower != null) {
                 applyPlacementPositions(positions, tower)
-            }
-            // F77 additional files NOT restored in silent mode (addModelFromFile
-            // touches _state). v2.6.0 trade-off; can extend in a follow-up.
-            if (saved.additionalFiles.isNotEmpty()) {
-                Log.w("SlicerVM", "F89 silent restore: ${saved.additionalFiles.size} additional file(s) not restored (deferred)")
-                _toastEvents.tryEmit("${saved.additionalFiles.size} added file(s) weren't restored — re-add them to the bed")
             }
             Log.i("SlicerVM", "F89 silent restore complete for ${saved.modelName}")
         } finally {
@@ -8469,39 +8522,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             if (row != null) {
                 val gcode = File(row.gcodePath)
                 if (gcode.exists()) {
-                    lastSliceJobId = row.id
-                    _sliceMixToolSpace.value = saved.gcodeToolSpace?.let {
-                        gcodeToolSpaceFromDb(it) == GcodeToolSpace.PHYSICAL
-                    } ?: storedGcodeIsPhysical(row)
-                    _state.value = SlicerState.SliceComplete(
-                        SliceResult(
-                            success = true,
-                            cancelled = false,
-                            errorMessage = "",
-                            gcodePath = row.gcodePath,
-                            totalLayers = row.totalLayers,
-                            estimatedTimeSeconds = row.estimatedTimeSeconds,
-                            estimatedFilamentMm = row.estimatedFilamentMm,
-                            estimatedFilamentGrams = row.estimatedFilamentGrams,
-                        )
-                    )
-                    // Also repopulate gcodePreview so the Preview page has its
-                    // summary text rendered. We don't have native's gcode loaded
-                    // here, so read the first 50 lines from the file directly.
-                    _gcodePreview.value = try {
-                        gcode.bufferedReader().use { reader ->
-                            val sb = StringBuilder()
-                            var line: String? = reader.readLine()
-                            var n = 0
-                            while (line != null && n < 50) {
-                                sb.appendLine(line)
-                                line = reader.readLine()
-                                n++
-                            }
-                            sb.toString()
-                        }
-                    } catch (_: Exception) { "" }
-                    _navigateEvents.tryEmit("preview")
+                    restoreSliceCompleteOnly(saved, row)
                 } else {
                     Log.w("SlicerVM", "F89 restore: SliceJob ${row.id} gcode missing at ${row.gcodePath}")
                 }
@@ -8537,6 +8558,12 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearModel() {
+        modelImport.cancel()
+        jobPreview.cancel()
+        restoreSessionJob?.cancel()
+        selectPlateJob?.cancel()
+        slicingJob?.cancel()
+        val generation = modelLoadGeneration.incrementAndGet()
         // B55: signal QEM to bail out immediately — the cancel flag is checked every
         // iteration inside its_quadric_edge_collapse, so QEM exits in microseconds.
         // This releases previewMutex before we try to acquire it below.
@@ -8545,7 +8572,9 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             try { native.clearModel() } finally { NativeLibrary.previewMutex.unlock() }
         } else {
             viewModelScope.launch(Dispatchers.IO) {
-                NativeLibrary.previewMutex.withLock { native.clearModel() }
+                NativeLibrary.previewMutex.withLock {
+                    if (isCurrentModelLoad(generation)) native.clearModel()
+                }
             }
         }
         invalidatePrepareMeshCache()

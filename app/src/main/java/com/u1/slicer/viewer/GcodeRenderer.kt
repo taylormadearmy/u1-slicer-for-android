@@ -10,8 +10,22 @@ import com.u1.slicer.gcode.ParsedGcode
 import com.u1.slicer.machine.MachineFamily
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+
+/** UI submissions can overtake a GL upload or its posted main-thread callback. */
+internal class GcodeUploads {
+    class Request(val gcode: ParsedGcode)
+
+    @Volatile private var latest: Request? = null
+    private var consumed: Request? = null // GL thread only
+
+    fun submit(gcode: ParsedGcode) { latest = Request(gcode) }
+    fun hasPending() = latest !== consumed
+    fun take(): Request? = latest?.takeUnless { it === consumed }?.also { consumed = it }
+    fun isCurrent(request: Request) = latest === request
+}
 
 /**
  * Renders G-code toolpaths as view-adaptive ribbons via GPU texture instancing.
@@ -31,7 +45,6 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
     private var viewportHeight = 0
     @Volatile var preserveRestoredCameraOnSurfaceInit = false
     @Volatile var onContentReady: (() -> Unit)? = null
-    @Volatile private var pendingContentReadyDispatch = false
     private var segmentShader: ShaderProgram? = null
     private var toolpathShader: ShaderProgram? = null
     private val bed = BedDrawable(context)
@@ -43,7 +56,7 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         bedStlAsset = "bed/u1_bed.stl",
         machineFamily = MachineFamily.SNAPMAKER,
     )
-    @Volatile var pendingBedProfile: BedRenderProfile? = null
+    internal val pendingBedProfile = AtomicReference<BedRenderProfile?>()
 
     // Segment template: 24 vertex IDs for 8 triangles (created once)
     private var templateVAO = 0
@@ -78,13 +91,12 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         set(value) { field = value.coerceIn(0, (totalLayers - 1).coerceAtLeast(0)) }
     var showTravel = false
 
-    @Volatile var pendingGcode: ParsedGcode? = null
+    internal val uploads = GcodeUploads()
     @Volatile var preserveCameraOnNextUpload = false
-    @Volatile var pendingExtruderColors: List<String>? = null
-    @Volatile var pendingColorMode: Boolean? = null
+    internal val pendingExtruderColors = AtomicReference<List<String>?>()
+    internal val pendingColorMode = AtomicReference<Boolean?>()
     private var useFeatureColors = false
     private var lastGcode: ParsedGcode? = null
-    private var lastPackResult: SegmentPackResult? = null
 
     /**
      * Phase 2 (2026-04-28, post-delta-review F8 fix) — palette grows
@@ -180,7 +192,22 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, buf, 0)
         if (buf[0] > 0) maxTexSize = buf[0]
 
-        if (preserveRestoredCameraOnSurfaceInit) {
+        // Names from a lost context may already refer to unrelated new GL objects.
+        positionTexId = 0
+        hwaTexId = 0
+        activeColorTexId = 0
+        extruderColorTexId = 0
+        featureColorTexId = 0
+        segmentIndexTexId = 0
+        travelVAO = 0
+        travelVBO = 0
+        val previous = lastGcode
+        if (previous != null && !uploads.hasPending()) {
+            val upper = maxLayer
+            uploadGcode(previous)
+            maxLayer = upper
+        }
+        if (preserveRestoredCameraOnSurfaceInit || previous != null) {
             preserveRestoredCameraOnSurfaceInit = false
         } else {
             resetCameraToBed()
@@ -217,8 +244,7 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        pendingBedProfile?.let { profile ->
-            pendingBedProfile = null
+        pendingBedProfile.getAndSet(null)?.let { profile ->
             if (profile != bedProfile) {
                 bedProfile = profile
                 bedSizeXmm = profile.sizeXmm
@@ -227,29 +253,26 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
                 resetCameraToBed()
             }
         }
-        pendingExtruderColors?.let { colors ->
+        val upload = uploads.take()
+        pendingExtruderColors.getAndSet(null)?.let { colors ->
             setExtruderColors(colors)
-            pendingExtruderColors = null
-            rebuildExtruderColorTexture()
+            if (upload == null) rebuildExtruderColorTexture()
         }
 
-        pendingColorMode?.let { mode ->
-            pendingColorMode = null
+        pendingColorMode.getAndSet(null)?.let { mode ->
             if (mode != useFeatureColors) {
                 useFeatureColors = mode
                 activeColorTexId = if (useFeatureColors) featureColorTexId else extruderColorTexId
             }
         }
 
-        pendingGcode?.let { gcode ->
+        upload?.gcode?.let { gcode ->
             uploadGcode(gcode)
-            pendingGcode = null
             if (preserveCameraOnNextUpload) {
                 preserveCameraOnNextUpload = false
             } else {
                 frameContentCamera(gcode)
             }
-            pendingContentReadyDispatch = true
         }
 
         camera.updateViewMatrix()
@@ -261,9 +284,10 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         drawSegments()
         drawTravel()
 
-        if (pendingContentReadyDispatch) {
-            pendingContentReadyDispatch = false
-            onContentReady?.let { cb -> mainHandler.post { cb() } }
+        if (upload != null) {
+            mainHandler.post {
+                if (uploads.isCurrent(upload)) onContentReady?.invoke()
+            }
         }
     }
 
@@ -351,11 +375,11 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         if (totalLayers == 0) {
             hasSegments = false
             segmentLayerRanges = emptyList()
+            uploadTravelLines(gcode)
             return
         }
 
         val pack = GcodeSegmentPacker.pack(gcode, extruderColors, featureTypeColors)
-        lastPackResult = pack
         segmentLayerRanges = pack.layerRanges
         hasSegments = pack.totalSegments > 0
 
@@ -385,7 +409,6 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         val gcode = lastGcode ?: return
         if (!hasSegments) return
         val newPack = GcodeSegmentPacker.pack(gcode, extruderColors, featureTypeColors)
-        lastPackResult = newPack
         val (vTexW, vTexH) = GcodeSegmentPacker.computeTexDimensions(newPack.totalVertices, maxTexSize)
         uploadFloatTexture(extruderColorTexId, GLES30.GL_R32F, GLES30.GL_RED, vTexW, vTexH, newPack.extruderColors, 1)
         if (!useFeatureColors) activeColorTexId = extruderColorTexId

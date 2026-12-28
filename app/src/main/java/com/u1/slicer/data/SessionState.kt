@@ -50,6 +50,12 @@ data class SessionState(
     val canonicalColourRemaps: List<CanonicalColourRemap> = emptyList(),
     val importedObjectsExposed: Boolean = false,
 ) {
+    // The silent loader only rebuilds one source and cannot replay these edits.
+    internal fun canRestorePreviewFirst(): Boolean =
+        wasSliceComplete && sliceJobId != null && additionalFiles.isEmpty() &&
+            projectMixes.isEmpty() && canonicalColourRemaps.isEmpty() &&
+            adaptiveLayerHeight == AdaptiveLayerHeightState()
+
     data class AdditionalFile(val path: String, val plateIdx: Int)
 
     // FloatArray needs content-based equality for the data class contract.

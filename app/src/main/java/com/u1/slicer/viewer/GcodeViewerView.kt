@@ -17,7 +17,7 @@ class GcodeViewerView(context: Context) : BaseGLViewerView(context) {
     }
 
     fun setGcode(gcode: ParsedGcode) {
-        renderer.pendingGcode = gcode
+        renderer.uploads.submit(gcode)
         requestRender()
     }
 
@@ -27,12 +27,12 @@ class GcodeViewerView(context: Context) : BaseGLViewerView(context) {
         bedStlAsset: String?,
         machineFamily: MachineFamily,
     ) {
-        renderer.pendingBedProfile = BedRenderProfile(sizeXmm, sizeYmm, bedStlAsset, machineFamily)
+        renderer.pendingBedProfile.set(BedRenderProfile(sizeXmm, sizeYmm, bedStlAsset, machineFamily))
         requestRender()
     }
 
     fun setExtruderColors(hexColors: List<String>) {
-        renderer.pendingExtruderColors = hexColors
+        renderer.pendingExtruderColors.set(hexColors)
         requestRender()
     }
 
@@ -48,7 +48,7 @@ class GcodeViewerView(context: Context) : BaseGLViewerView(context) {
     }
 
     fun setFeatureColorMode(enabled: Boolean) {
-        renderer.pendingColorMode = enabled
+        renderer.pendingColorMode.set(enabled)
         requestRender()
     }
 

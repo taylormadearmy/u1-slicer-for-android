@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.u1.slicer.LatestTask
 import com.u1.slicer.NativeLibrary
 import com.u1.slicer.U1SlicerApplication
 import com.u1.slicer.viewer.NativePreviewMesh
@@ -13,7 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
@@ -95,6 +96,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
     private fun isValidHex(s: String): Boolean = HEX_REGEX.matches(s)
 
     private val history = PaintHistory()
+    private val pipeline = LatestTask()
 
     fun beginUndoCheckpoint() = history.beginStroke()
 
@@ -120,7 +122,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
         printerColours: List<String>?,
         sourceDisplayName: String = "",
     ) {
-        viewModelScope.launch {
+        pipeline.launch(viewModelScope) {
             _uiState.value = AiPaintUiState.Running(1, "Reading model geometry…")
             try {
                 val providerName = settings.aiPaintProvider.first()
@@ -296,6 +298,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
                     )
                 )
             } catch (e: Exception) {
+                ensureActive()
                 Log.e("AiPaint", "Pipeline failed", e)
                 _uiState.value = AiPaintUiState.Error(e.message ?: "Unknown error")
             }
@@ -596,6 +599,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
     suspend fun finalizePainting(paintDepth: PaintDepth = PaintDepth()): String? {
         val current = _uiState.value as? AiPaintUiState.Result ?: return null
         val state = current.state
+        val colours = lastPrinterColours
         val outFile = File(app.cacheDir, "ai_paint_${System.currentTimeMillis()}.3mf")
         // Heavy work — broadcast + serialize the painted 3MF — off the main thread.
         withContext(Dispatchers.IO) {
@@ -623,17 +627,22 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
                 AiRegion(
                     id = s,
                     label = "Slot ${s + 1}",
-                    suggestedColour = lastPrinterColours?.getOrNull(s) ?: "#888888",
-                    userColour = lastPrinterColours?.getOrNull(s)?.takeIf(::isValidHex),
+                    suggestedColour = colours?.getOrNull(s) ?: "#888888",
+                    userColour = colours?.getOrNull(s)?.takeIf(::isValidHex),
                     slot = s,
                 )
             }
             PaintedMeshWriter.write(
                 exportPositions, regionIds, slotsView, outFile,
                 paintDepth = paintDepth,
-                printerColours = lastPrinterColours,
+                printerColours = colours,
                 mixDisplayColours = mixDisplayColoursProvider(),
             )
+        }
+        // A reset, redo or edit during serialization owns the current undo history.
+        if (_uiState.value !== current) {
+            withContext(Dispatchers.IO) { outFile.delete() }
+            return null
         }
         _uiState.value = AiPaintUiState.Result(history.applied(state, outFile.absolutePath))
         return outFile.absolutePath
@@ -651,6 +660,7 @@ class AiPaintViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun reset() {
+        pipeline.cancel()
         history.clear()
         _uiState.value = AiPaintUiState.Idle
     }
