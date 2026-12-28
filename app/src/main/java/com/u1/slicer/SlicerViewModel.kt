@@ -3543,11 +3543,6 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 val cleared = UpgradeDetector.clearIntermediateCache(workspaceDir)
                 if (cleared > 0) Log.i("SlicerVM", "Cleared $cleared intermediate cache files before new model load")
                 clipperRetryAttempted = false  // Reset retry flag for new model
-                val inputStream = context.contentResolver.openInputStream(uri) ?: run {
-                    _state.value = SlicerState.Error("Could not open file")
-                    return@launch
-                }
-
                 val filename = normalizeIncomingFilename(getDisplayName(context, uri) ?: "model.stl")
                 currentModelName = filename
                 val file = File(workspaceDir, filename)
@@ -3557,7 +3552,12 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 // when the source URI points to our own FileProvider
                 val tmpFile = File(transientCacheDir(), "import_${System.currentTimeMillis()}")
                 try {
-                    inputStream.use { input -> tmpFile.outputStream().use { input.copyTo(it) } }
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        tmpFile.outputStream().use { input.copyTo(it) }
+                    } ?: run {
+                        _state.value = SlicerState.Error("Could not open file")
+                        return@launch
+                    }
                     ensureActive()
                     tmpFile.copyTo(file, overwrite = true)
                     ensureActive()

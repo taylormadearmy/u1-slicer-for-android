@@ -1,0 +1,2 @@
+# Keep Kotlin source offsets consistent between Android lint and the compiler on Windows.
+*.kt text eol=lf
