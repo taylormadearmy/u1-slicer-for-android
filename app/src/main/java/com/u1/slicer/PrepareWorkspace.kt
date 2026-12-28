@@ -12,6 +12,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import com.u1.slicer.printer.PrinterViewModel
 import androidx.compose.ui.unit.dp
 import com.u1.slicer.data.MachineKind
 import com.u1.slicer.data.Printer
@@ -25,7 +29,11 @@ internal fun prepareMachine(
     printer: Printer?, profileName: String, nozzle: Float, profileError: Boolean, connected: Boolean,
 ): PrepareMachine {
     val bambu = printer?.bambu
-    val model = bambu?.let { "Bambu " + it.model.name.replace('_', ' ') } ?: profileName
+    val model = when {
+        bambu != null -> "Bambu " + bambu.model.name.replace('_', ' ')
+        profileName.startsWith("Snapmaker U1 (", ignoreCase = true) -> "Snapmaker U1"
+        else -> profileName
+    }
     val nickname = printer?.nickname?.takeIf { it.isNotBlank() }
     if (profileError || !isLocalSliceAvailable(printer)) {
         return PrepareMachine(nickname ?: "Printer", "Profile unavailable · Open Settings", false)
@@ -41,21 +49,108 @@ internal fun prepareMachine(
 }
 
 @Composable
-internal fun PrepareMachineSummary(machine: PrepareMachine, onSettings: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "Printer settings", onClick = onSettings)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(Icons.Default.Print, null, tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.weight(1f)) {
-            Text(machine.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(machine.detail, style = MaterialTheme.typography.bodySmall,
-                color = if (machine.available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+internal fun PrepareMachineSummary(machine: PrepareMachine, enabled: Boolean, onChoose: () -> Unit, onEdit: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).clickable(enabled, onClickLabel = "Choose printer", role = Role.Button, onClick = onChoose)
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Default.Print, null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(machine.name, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text(machine.detail, style = MaterialTheme.typography.bodySmall,
+                    color = if (machine.available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            }
+            Icon(Icons.Default.ArrowDropDown, null)
         }
-        Icon(Icons.Default.Settings, "Printer settings")
+        IconButton(enabled = enabled, onClick = onEdit) {
+            Icon(Icons.Default.Settings, "Printer settings")
+        }
     }
+}
+
+internal enum class PrinterPanel { Choose, Edit, Add, Manage }
+
+internal fun savedPrinterDetail(printer: Printer): String {
+    val profile = printer.machineProfile
+    val bambu = printer.bambu
+    return when {
+        bambu != null -> "Bambu ${bambu.model.name.replace('_', ' ')} · ${bambu.nozzleDiameter} mm"
+        profile != null -> "${profile.name} · ${profile.nozzleDiameter} mm"
+        printer.machine == MachineKind.SNAPMAKER_U1 ->
+            "Snapmaker U1 · ${printer.u1Nozzles.diametersMm.distinct().joinToString(" / ")} mm"
+        printer.machine == MachineKind.ELEGOO_CENTAURI_CARBON -> "Elegoo Centauri Carbon"
+        else -> printer.machineProfileId ?: "Machine profile unavailable"
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PreparePrinterPanel(
+    panel: PrinterPanel, machine: PrepareMachine, active: Printer?, loaded: Boolean, enabled: Boolean,
+    slicer: SlicerViewModel, printers: PrinterViewModel, onPanelChange: (PrinterPanel?) -> Unit,
+) {
+    val dismiss = { onPanelChange(null) }
+    if (!enabled) {
+        LaunchedEffect(Unit) { dismiss() }
+        return
+    }
+    if (panel == PrinterPanel.Edit) {
+        val experimental by slicer.experimentalPrinterSupportEnabled.collectAsState()
+        if (active == null) LaunchedEffect(Unit) { dismiss() }
+        else key(active.id) {
+            com.u1.slicer.ui.printer.PrinterEditDialog(active, printers::savePrinterDraft,
+                printers::testPrinterDraft, dismiss, bambuEnabled = experimental)
+        }
+        return
+    }
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            if (panel == PrinterPanel.Choose) {
+                val saved by printers.printerList.collectAsState()
+                PrinterChoices(saved, active?.id, machine.detail, loaded,
+                    onSelect = { id ->
+                        dismiss()
+                        if (id != active?.id) printers.switchActivePrinter(id)
+                    },
+                    onAdd = { onPanelChange(PrinterPanel.Add) },
+                    onManage = { onPanelChange(PrinterPanel.Manage) })
+            } else {
+                com.u1.slicer.ui.PrinterManagement(slicer, printers, initiallyAdding = panel == PrinterPanel.Add)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PrinterChoices(
+    saved: List<Printer>, activeId: String?, activeDetail: String, loaded: Boolean,
+    onSelect: (String) -> Unit, onAdd: () -> Unit, onManage: () -> Unit,
+) {
+    Text("Choose printer", style = MaterialTheme.typography.titleLarge)
+    if (loaded) Text("Your plate stays open. Check fit and filament assignments before slicing again.",
+        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
+    Column(Modifier.selectableGroup()) {
+        saved.forEach { printer ->
+            val selected = printer.id == activeId
+            ListItem(
+                modifier = Modifier.selectable(selected, role = Role.RadioButton, onClick = { onSelect(printer.id) }),
+                headlineContent = { Text(printer.nickname.ifBlank { "Printer" }) },
+                supportingContent = {
+                    Text(if (selected) activeDetail else savedPrinterDetail(printer))
+                },
+                leadingContent = { RadioButton(selected, onClick = null) },
+            )
+        }
+    }
+    HorizontalDivider()
+    ListItem(headlineContent = { Text("Add printer") }, leadingContent = { Icon(Icons.Default.Add, null) },
+        modifier = Modifier.clickable(onClick = onAdd))
+    ListItem(headlineContent = { Text("Manage printers") }, leadingContent = { Icon(Icons.Default.Settings, null) },
+        modifier = Modifier.clickable(onClick = onManage))
 }
 
 internal fun prepareScope(plate: Int, selection: ObjectSelection, name: String?, part: String?): String {

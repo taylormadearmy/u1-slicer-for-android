@@ -8,6 +8,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrepareWorkspaceTest {
+    @Test fun compactU1NameKeepsTheSelectedNozzleInTheDetail() {
+        val printer = Printer("1", "u1")
+        val machine = prepareMachine(printer, "Snapmaker U1 (0.4 nozzle) - multiplate", 0.4f, false, true)
+        assertEquals("u1 · Snapmaker U1", machine.name)
+        assertEquals("Connected · 0.4 mm", machine.detail)
+        assertEquals("Snapmaker U1 · 0.4 mm", savedPrinterDetail(printer))
+    }
+
+    @Test fun inactivePrinterShowsSavedHardwareWithoutAssumingAConnection() {
+        val printer = Printer("1", "Studio", PrinterKind.BAMBU_LAN,
+            bambu = BambuConfig("192.0.2.1", "12345678", "serial", BambuModel.A1_MINI, 0.6f))
+        assertEquals("Bambu A1 MINI · 0.6 mm", savedPrinterDetail(printer))
+        assertEquals("missing", savedPrinterDetail(Printer("2", "Lab", machineProfileId = "missing")))
+    }
+
     @Test fun offlineDefaultCanSliceWithoutAConnection() {
         val machine = prepareMachine(null, "Snapmaker U1", 0.4f, false, true)
         assertEquals("Snapmaker U1", machine.name)

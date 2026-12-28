@@ -2092,6 +2092,20 @@ fun PrepareScreen(
     val profileError by viewModel.activeMachineProfileError.collectAsState()
     val machine = prepareMachine(activePrinter, activeMachineProfile.displayName,
         activeMachineProfile.nozzleDiameter, profileError != null, printerStatus.isConnected)
+    val sendState by printerViewModel.sendingState.collectAsState()
+    val printerActionsEnabled = state !is SlicerViewModel.SlicerState.Loading &&
+        state !is SlicerViewModel.SlicerState.Slicing && state !is SlicerViewModel.SlicerState.Cancelling &&
+        sendState !is PrinterViewModel.SendingState.Preparing && sendState !is PrinterViewModel.SendingState.Uploading
+    var printerPanel by remember { mutableStateOf<PrinterPanel?>(null) }
+    val printerSummary: @Composable () -> Unit = {
+        PrepareMachineSummary(machine, printerActionsEnabled,
+            onChoose = { printerPanel = PrinterPanel.Choose },
+            onEdit = { printerPanel = if (activePrinter == null) PrinterPanel.Add else PrinterPanel.Edit })
+    }
+    printerPanel?.let { panel ->
+        PreparePrinterPanel(panel, machine, activePrinter, modelLoaded, printerActionsEnabled,
+            viewModel, printerViewModel, onPanelChange = { printerPanel = it })
+    }
     discard?.let { request ->
         val action = when (request) {
             PrepareDiscard.Clear -> "Clear plate"
@@ -2119,7 +2133,7 @@ fun PrepareScreen(
             TopAppBar(
                 title = {
                     if (modelLoaded) {
-                        PrepareMachineSummary(machine, onNavigateSettings)
+                        printerSummary()
                     } else Column {
                         Text("Your One Slicer", fontWeight = FontWeight.Bold)
                         Text(
@@ -2180,7 +2194,7 @@ fun PrepareScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!modelLoaded) {
-                    PrepareMachineSummary(machine, onNavigateSettings)
+                    printerSummary()
                     if (activePrinter?.kind == PrinterKind.BAMBU_LAN) BambuBetaSupportNotice()
                 }
                 if (sessionResumeOffer != null && state is SlicerViewModel.SlicerState.Idle) {

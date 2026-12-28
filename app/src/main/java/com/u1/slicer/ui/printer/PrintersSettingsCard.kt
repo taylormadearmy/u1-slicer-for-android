@@ -69,6 +69,7 @@ fun PrintersSettingsCard(
     onImportOrcaPrinter: suspend (InputStream, String) -> Unit = { _, _ -> error("Profile import is unavailable") },
     experimentalPrinterSupportEnabled: Boolean = bambuEnabled,
     onExperimentalPrinterSupportEnabledChange: (Boolean) -> Unit = {},
+    initiallyAdding: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -88,7 +89,7 @@ fun PrintersSettingsCard(
             dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } }
         )
     }
-    var addFlow by remember { mutableStateOf<AddPrinterFlow?>(null) }
+    var addFlow by remember { mutableStateOf<AddPrinterFlow?>(if (initiallyAdding) AddPrinterFlow.CHOOSE else null) }
     var importError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

@@ -118,8 +118,6 @@ fun SettingsScreen(
     val currentOverrides by viewModel.slicingOverrides.collectAsState()
     var overrides by remember(currentOverrides) { mutableStateOf(currentOverrides) }
     val plateType by viewModel.plateType.collectAsState()
-    val experimentalPrinterSupportEnabled by
-        viewModel.experimentalPrinterSupportEnabled.collectAsState()
 
     Scaffold(
         topBar = {
@@ -175,62 +173,7 @@ fun SettingsScreen(
             SettingsSection("Printer") {
                 // F78: multi-printer list with add/edit/delete
                 if (printerViewModel != null) {
-                    val printerList by printerViewModel.printerList.collectAsState()
-                    val activePrinterId by printerViewModel.activePrinterId.collectAsState()
-                    com.u1.slicer.ui.printer.PrintersSettingsCard(
-                        printers = printerList,
-                        activeId = activePrinterId,
-                        onAdd = printerViewModel::savePrinterDraft,
-                        onEdit = printerViewModel::savePrinterDraft,
-                        onDelete = printerViewModel::deletePrinter,
-                        onTestConnection = printerViewModel::testPrinterDraft,
-                        createPrinterWizardViewModel = {
-                            val container = (context.applicationContext as U1SlicerApplication).container
-                            com.u1.slicer.machine.PrinterWizardViewModel(
-                                fetchIndex = { vendor ->
-                                    container.cachedOrcaProfileLookup.refreshVendor(vendor)
-                                },
-                                resolveMachine = { vendor, name ->
-                                    container.cachedOrcaProfileLookup.resolveByName(
-                                        vendor,
-                                        com.u1.slicer.machine.OrcaProfileType.MACHINE,
-                                        name,
-                                    )
-                                },
-                                validate = container.machineProfileValidator::validate,
-                                save = { profile, nickname, connection ->
-                                    printerViewModel.addProfilePrinter(
-                                        profile = profile,
-                                        nickname = nickname,
-                                        url = connection.address,
-                                        hostType = connection.hostType,
-                                        apiKey = connection.apiKey,
-                                        username = connection.username,
-                                        password = connection.password,
-                                    )
-                                },
-                            )
-                        },
-                        onImportOrcaPrinter = { input, fileName ->
-                            val container = (context.applicationContext as U1SlicerApplication).container
-                            val imported = container.orcaProfileBundleImporter.import(input, fileName)
-                            require(imported.machines.isNotEmpty()) { "Select a machine JSON or .orca_printer bundle." }
-                            val existingFilaments = container.filamentDao.getAll().first()
-                                .mapTo(mutableSetOf()) { it.name }
-                            imported.filaments.filter { existingFilaments.add(it.name) }.forEach {
-                                container.filamentDao.insert(it)
-                            }
-                            imported.processes.forEach { profile ->
-                                container.processProfilesRepository.add(profile)
-                            }
-                            imported.machines.forEach { profile ->
-                                printerViewModel.addProfilePrinter(profile, profile.displayName, "")
-                            }
-                        },
-                        experimentalPrinterSupportEnabled = experimentalPrinterSupportEnabled,
-                        onExperimentalPrinterSupportEnabledChange =
-                            viewModel::saveExperimentalPrinterSupportEnabled,
-                    )
+                    PrinterManagement(viewModel, printerViewModel)
                 }
             }
 
@@ -956,4 +899,73 @@ internal fun BackupFeedback(
             }
         )
     }
+}
+
+
+@Composable
+internal fun PrinterManagement(
+    viewModel: SlicerViewModel,
+    printerViewModel: PrinterViewModel,
+    initiallyAdding: Boolean = false,
+) {
+    val context = LocalContext.current
+    val experimentalPrinterSupportEnabled by
+        viewModel.experimentalPrinterSupportEnabled.collectAsState()
+    val printerList by printerViewModel.printerList.collectAsState()
+    val activePrinterId by printerViewModel.activePrinterId.collectAsState()
+    com.u1.slicer.ui.printer.PrintersSettingsCard(
+        initiallyAdding = initiallyAdding,
+        printers = printerList,
+        activeId = activePrinterId,
+        onAdd = printerViewModel::savePrinterDraft,
+        onEdit = printerViewModel::savePrinterDraft,
+        onDelete = printerViewModel::deletePrinter,
+        onTestConnection = printerViewModel::testPrinterDraft,
+        createPrinterWizardViewModel = {
+            val container = (context.applicationContext as U1SlicerApplication).container
+            com.u1.slicer.machine.PrinterWizardViewModel(
+                fetchIndex = { vendor ->
+                    container.cachedOrcaProfileLookup.refreshVendor(vendor)
+                },
+                resolveMachine = { vendor, name ->
+                    container.cachedOrcaProfileLookup.resolveByName(
+                        vendor,
+                        com.u1.slicer.machine.OrcaProfileType.MACHINE,
+                        name,
+                    )
+                },
+                validate = container.machineProfileValidator::validate,
+                save = { profile, nickname, connection ->
+                    printerViewModel.addProfilePrinter(
+                        profile = profile,
+                        nickname = nickname,
+                        url = connection.address,
+                        hostType = connection.hostType,
+                        apiKey = connection.apiKey,
+                        username = connection.username,
+                        password = connection.password,
+                    )
+                },
+            )
+        },
+        onImportOrcaPrinter = { input, fileName ->
+            val container = (context.applicationContext as U1SlicerApplication).container
+            val imported = container.orcaProfileBundleImporter.import(input, fileName)
+            require(imported.machines.isNotEmpty()) { "Select a machine JSON or .orca_printer bundle." }
+            val existingFilaments = container.filamentDao.getAll().first()
+                .mapTo(mutableSetOf()) { it.name }
+            imported.filaments.filter { existingFilaments.add(it.name) }.forEach {
+                container.filamentDao.insert(it)
+            }
+            imported.processes.forEach { profile ->
+                container.processProfilesRepository.add(profile)
+            }
+            imported.machines.forEach { profile ->
+                printerViewModel.addProfilePrinter(profile, profile.displayName, "")
+            }
+        },
+        experimentalPrinterSupportEnabled = experimentalPrinterSupportEnabled,
+        onExperimentalPrinterSupportEnabledChange =
+            viewModel::saveExperimentalPrinterSupportEnabled,
+    )
 }
