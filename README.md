@@ -2,7 +2,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-Native Android slicer for the **Snapmaker U1** and supported rectangular-bed FDM printers, powered by [Snapmaker Orca 2.2.4](https://github.com/Snapmaker/OrcaSlicer). The U1 remains the default. Selected Bambu Lab printers use a separate opt-in beta path.
+Native Android slicer for the **Snapmaker U1** and supported rectangular-bed FDM printers, powered by [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/tree/v2.5.4). The U1 remains the default. Selected Bambu Lab printers use a separate opt-in beta path.
 
 Built with Kotlin, Jetpack Compose, and OrcaSlicer's C++ engine via JNI — no server required, everything runs on-device.
 
@@ -49,6 +49,8 @@ Security reports should be handled privately. See [SECURITY.md](SECURITY.md) for
 
 Bambu support is disabled by default. Open **Settings > Printers > Add**, then enable **Experimental printer support** to show the Bambu LAN route. Real-hardware print validation has been completed on H2D and A1 Mini; the other supported targets have configuration, protocol, native slicing, artifact and regression coverage but have not been physically tested by the developer. Firmware and LAN-mode requirements vary by printer generation.
 
+Use a trusted network the first time you connect after installing or updating to this version. The app remembers the first TLS public key it sees for each printer serial and service (MQTT, FTPS and camera). Saved printers enrol automatically. Changing the IP address or access code does not clear trust. If a key changes, check the printer identity, IP and network before using **Settings > Printers > Edit > Reset printer trust**. This clears all saved keys for that serial. Reconnect on a trusted network. Legacy plaintext camera streams have no TLS key to verify.
+
 ### Add another printer
 
 Open **Settings**, select **Add** under **Printers**, and choose **Snapmaker U1**. To add another model, enable **Experimental printer support** in the Add Printer dialog. This reveals Bambu LAN, the OrcaSlicer catalogue, and `.orca_printer` import. The wizard resolves inherited Orca JSON, validates the machine before saving it, and caches the resolved profile for offline use. Each printer keeps its own profile and physical slot count.
@@ -85,7 +87,7 @@ Optional **AI region naming** sends 4 angle screenshots to a vision LLM so gener
 │          SAPIL (C++ JNI Layer)           │
 │  sapil_model / sapil_print / sapil_config│
 ├──────────────────────────────────────────┤
-│       Snapmaker Orca 2.2.4 Core         │
+│       OrcaSlicer 2.5.4 Core         │
 │     libslic3r (Print/GCode/Model)       │
 ├──────────────────────────────────────────┤
 │  Native Deps (Boost/TBB/CGAL/...)       │
@@ -114,11 +116,11 @@ The native `.so` is pre-built and committed to `app/src/main/jniLibs/arm64-v8a/`
 ## Testing
 
 ```bash
-./gradlew testDebugUnitTest              # 2428 JVM unit tests
-./gradlew connectedDebugAndroidTest      # 581 independent device tests (ARM64 required)
+./gradlew testDebugUnitTest              # 2515 JVM unit tests
+./gradlew connectedDebugAndroidTest      # 638 independent device tests (ARM64 required)
 ```
 
-**3020 total tests** covering G-code parsing/validation, feature-type tagging, 3MF sanitization, STL parsing, U1 and Bambu slicing integration, imported-profile preservation, printer protocols, Room DAOs, placement layout, native paint-state decoding, multi-plate canonical filament lists, ColorMix top-surface mixing, and more. There are 2428 JVM tests and 592 device tests. The default device run includes 581 tests; another 11 require upgrade or mock-host fixtures.
+**3164 total tests** covering G-code parsing/validation, feature-type tagging, 3MF sanitization, STL parsing, U1 and Bambu slicing integration, imported-profile preservation, printer protocols, Room DAOs, placement layout, native paint-state decoding, multi-plate canonical filament lists, ColorMix top-surface mixing, and more. There are 2515 JVM tests and 649 device tests. The default device run includes 638 tests; another 11 require upgrade or mock-host fixtures.
 
 Instrumented tests use [Android Test Orchestrator](https://developer.android.com/training/testing/instrumented-tests/androidx-test-libraries/runner#use-android) to run each test in its own process — prevents native memory accumulation across slicing tests.
 

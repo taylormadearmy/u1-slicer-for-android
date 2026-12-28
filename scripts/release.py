@@ -72,12 +72,12 @@ def prepare(args, directory):
     source = clean_source()
     if directory.exists():
         raise ValueError('Use a new version; candidate evidence must not be overwritten.')
-    run(ROOT / 'gradlew.bat', 'clean', 'assembleRelease', '--no-daemon', '--console=plain')
+    run(ROOT / 'gradlew.bat', ':app:clean', ':app:assembleRelease', '-PisolatedReleaseBuild', '--max-workers=1', '--no-daemon', '--console=plain')
     if clean_source() != source:
         raise ValueError('Source changed while building.')
     apk = directory / f'u1-slicer-orca-v{args.version}.apk'
     apk.parent.mkdir(parents=True)
-    apk.write_bytes((ROOT / 'app/build/outputs/apk/release/app-release.apk').read_bytes())
+    apk.write_bytes((ROOT / 'app/.cxx/release-gate/build/outputs/apk/release/app-release.apk').read_bytes())
     code = inspect_apk(apk, args.version)
     save(directory / 'candidate.json', dict(version=args.version, versionCode=code,
          sourceCommit=source, apk=str(apk), apkSha256=digest(apk), certificateSha256=CERT))
@@ -102,6 +102,12 @@ def supported_notes(text):
     if url in text:
         return text
     return text.rstrip() + f'\n\n---\n\n[☕ Buy Me a Coffee]({url}) to support printer testing and new features.\n'
+
+
+def release_flags(version):
+    if not re.fullmatch(r'\d+\.\d+\.\d+(?:-beta(?:\.[1-9]\d*)?)?', version):
+        raise ValueError('Expected N.N.N, N.N.N-beta or N.N.N-beta.X')
+    return ['--prerelease', '--latest=false'] if '-' in version else ['--latest']
 
 
 def publish(args, directory):
@@ -138,10 +144,10 @@ def publish(args, directory):
     run('gh', 'release', 'download', tag, '--repo', REPO, '--pattern', apk.name, '--dir', download)
     if digest(download / apk.name) != candidate['apkSha256']:
         raise ValueError('Uploaded APK differs. Leave draft unpublished.')
-    run('gh', 'release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest')
+    run('gh', 'release', 'edit', tag, '--repo', REPO, '--draft=false', *release_flags(args.version))
     release = json.loads(run('gh', 'release', 'view', tag, '--repo', REPO,
-                             '--json', 'url,isDraft,assets'))
-    if release['isDraft'] or not any(a['name'] == apk.name and a['state'] == 'uploaded' for a in release['assets']):
+                             '--json', 'url,isDraft,isPrerelease,assets'))
+    if release['isDraft'] or release['isPrerelease'] != ('-' in args.version) or not any(a['name'] == apk.name and a['state'] == 'uploaded' for a in release['assets']):
         raise ValueError('Release publication/asset verification failed.')
     save(directory / 'published.json', dict(candidate=candidate, release=release, tagCommit=actual))
     print(release['url'])
@@ -158,8 +164,10 @@ def main():
     parser.add_argument('--apk-sha256')
     parser.add_argument('--play-protect-enabled', action='store_true')
     args = parser.parse_args()
-    if not re.fullmatch(r'\d+\.\d+\.\d+', args.version):
-        parser.error('Version must be N.N.N')
+    try:
+        release_flags(args.version)
+    except ValueError as error:
+        parser.error(str(error))
     if args.action == 'record-install' and not all([args.device, args.method, args.evidence, args.apk_sha256]):
         parser.error('record-install needs --device, --method, --evidence and --apk-sha256')
     if args.action == 'publish' and not args.notes:

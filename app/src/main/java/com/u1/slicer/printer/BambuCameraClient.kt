@@ -89,6 +89,7 @@ class DefaultBambuCameraClient : BambuCameraClient {
             streamTls(config, onFrame)
         }.getOrElse { tlsError ->
             currentCoroutineContext().ensureActive()
+            if (!BambuTls.pins.allowLegacyCamera(config.serial, tlsError)) throw tlsError
             Log.w(TAG, "camera tls failed: ${tlsError.javaClass.simpleName}: ${tlsError.message}")
             BambuDiagnostics.record(
                 "camera_tcp_fallback",
@@ -112,7 +113,7 @@ class DefaultBambuCameraClient : BambuCameraClient {
     }
 
     private fun streamTls(config: BambuConfig, onFrame: (Bitmap) -> Unit) {
-        val socket = DefaultBambuLanClient.trustAllSocketFactory().createSocket(
+        val socket = BambuTls.JPEG.socketFactory(config.serial).createSocket(
             config.ip,
             TCP_JPEG_PORT,
         ) as SSLSocket

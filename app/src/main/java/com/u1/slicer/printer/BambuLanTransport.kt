@@ -451,7 +451,7 @@ class BambuLanTransport(
         cameraJob?.cancel()
         cameraClient.rtspUri(config)?.let { uri ->
             BambuDiagnostics.record("camera_selected", config, mapOf("protocol" to "RTSPS", "result" to "ready"))
-            _cameraState.value = CameraState.Rtsp(uri)
+            _cameraState.value = CameraState.Rtsp(uri, config.serial)
             return
         }
         if (!capabilities.supportsCamera) {

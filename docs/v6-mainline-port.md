@@ -1,6 +1,6 @@
 # Orca 2.5.4 Android source port
 
-The v6 engine target starts from [OrcaSlicer v2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/tree/74449c731fb5ebcbb13dd950aa2016feef83a76c). It covers the first headless source changes in the [feasibility study](orca-mainline-feasibility.md). The ARM64 candidate supports ColorMix, H2C paint and multi-tool slicing. The production gitlink, native library and catalogue stay unchanged.
+The v6 engine target starts from [OrcaSlicer v2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/tree/74449c731fb5ebcbb13dd950aa2016feef83a76c). It covers the first headless source changes in the [feasibility study](orca-mainline-feasibility.md). The ARM64 candidate supports ColorMix, H2C paint and multi-tool slicing. The v6.0.0-beta.2 APK uses the checked-in 2.5.4 native library built from the patch stack below. The gitlink and printer catalogue remain on the older branch. Use the mainline build instructions here to rebuild the v6 library.
 
 ## Inputs and handoff
 

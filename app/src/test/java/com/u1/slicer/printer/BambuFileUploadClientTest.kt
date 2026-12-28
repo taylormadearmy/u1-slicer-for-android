@@ -11,6 +11,27 @@ import java.util.ArrayDeque
 import kotlinx.coroutines.runBlocking
 
 class BambuFileUploadClientTest {
+    @Test
+    fun certificateMismatchStopsUploadBeforeAlternateDataMode() {
+        val error = BambuFtpsPhaseFailure("data_tls_handshake", 17, 0,
+            javax.net.ssl.SSLException(BambuKeyChanged()))
+        var attempts = 0
+        val client = DefaultBambuFileUploadClient(sessionFactory = { _, _ ->
+            attempts++
+            FakeSession(uploadError = error)
+        })
+        val file = File.createTempFile("ftps-pin", ".3mf").apply { writeText("1234567890abcdefg") }
+        try {
+            val result = runCatching {
+                runBlocking { client.upload(h2dConfig(), file, "test.3mf") }
+            }
+            assertTrue(result.exceptionOrNull() === error)
+            assertEquals(1, attempts)
+        } finally {
+            file.delete()
+        }
+    }
+
 
     @Test
     fun `P1S does not retry unrelated TLS failures or failures after data was sent`() {
@@ -41,7 +62,7 @@ class BambuFileUploadClientTest {
         val sessions = ArrayDeque<BambuFtpsSessionHandle>().apply { add(first); add(retry) }
         var contextCount = 0
         val client = DefaultBambuFileUploadClient(
-            sslSocketFactoryProvider = { contextCount++; DefaultBambuLanClient.trustAllSocketFactory() },
+            sslSocketFactoryProvider = { contextCount++; BambuTls.FTPS.socketFactory(it.serial) },
             sessionFactory = { _, _ -> sessions.removeFirst() },
         )
         val file = File.createTempFile("p1s-retry", ".3mf").apply { writeText("1234567890abcdefg") }

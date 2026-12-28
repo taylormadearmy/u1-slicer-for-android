@@ -39,6 +39,7 @@ import com.u1.slicer.data.defaultMachineKind
 import com.u1.slicer.data.defaultExtruderPresets
 import com.u1.slicer.slice.GenericMachineProfile
 import com.u1.slicer.slice.CosmosMachineProfile
+import com.u1.slicer.printer.BambuTls
 import com.u1.slicer.printer.normalizePrintHostUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -73,6 +74,7 @@ fun PrinterEditDialog(
     var model by remember { mutableStateOf(existing?.bambu?.model ?: BambuModel.P1S) }
     var bambuNozzleDiameter by remember { mutableStateOf(existing?.bambu?.nozzleDiameter ?: 0.4f) }
     var result by remember { mutableStateOf<String?>(null) }
+    var resetSerial by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -133,6 +135,30 @@ fun PrinterEditDialog(
     val machineKinds = if (allowExperimentalChoices) listOf(MachineKind.SNAPMAKER_U1, MachineKind.GENERIC_KLIPPER, MachineKind.GENERIC_MARLIN)
         else listOf(MachineKind.SNAPMAKER_U1)
     val machineValid = (machine != MachineKind.GENERIC_KLIPPER && machine != MachineKind.GENERIC_MARLIN) || profile != null
+    resetSerial?.let { target ->
+        AlertDialog(
+            onDismissRequest = { resetSerial = null },
+            title = { Text("Reset printer trust?") },
+            text = { Text("Only continue if you verified the printer and its network. The next connection to each service for $target will trust the key it receives.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    resetSerial = null
+                    scope.launch {
+                        result = try {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                BambuTls.pins.reset(target)
+                            }
+                            "Printer trust reset. Reconnect on a trusted network."
+                        } catch (_: java.io.IOException) {
+                            "Could not reset printer trust."
+                        }
+                    }
+                }) { Text("Reset trust") }
+            },
+            dismissButton = { TextButton(onClick = { resetSerial = null }) { Text("Cancel") } },
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Add printer" else "Edit printer") },
@@ -203,6 +229,12 @@ fun PrinterEditDialog(
                     OutlinedTextField(ip, { ip = it; result = null }, label = { Text("Printer IP") }, singleLine = true)
                     OutlinedTextField(accessCode, { accessCode = it; result = null }, label = { Text("Access code") }, singleLine = true)
                     OutlinedTextField(serial, { serial = it; result = null }, label = { Text("Serial") }, singleLine = true)
+                    Text("Connect on a trusted network the first time. The app remembers this printer's TLS keys.", style = MaterialTheme.typography.bodySmall)
+                    if (serial.isNotBlank()) {
+                        TextButton(enabled = !testing, onClick = { resetSerial = serial.trim() }) {
+                            Text("Reset printer trust")
+                        }
+                    }
                 } else {
                     OutlinedTextField(url, { url = it; result = null }, label = { Text(if (kind == PrinterKind.ELEGOO_CC1) "Printer IP or hostname" else "Printer URL") }, singleLine = true)
                     if (hostType == HostType.OCTOPRINT || hostType == HostType.PRUSALINK) OutlinedTextField(apiKey, { apiKey = it; result = null }, label = { Text("API key (optional)") }, singleLine = true)

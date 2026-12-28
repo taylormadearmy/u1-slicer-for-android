@@ -78,8 +78,11 @@ class BambuRtspPlayerView(context: Context) : FrameLayout(context) {
         playerView.player = player
     }
 
-    fun setStreamUri(uri: String) {
-        if (currentUri == uri) return
+    private var currentSerial: String? = null
+
+    fun setStreamUri(uri: String, serial: String) {
+        if (currentUri == uri && currentSerial == serial) return
+        currentSerial = serial
         mainHandler.removeCallbacks(restartRunnable)
         currentUri = uri
         Log.i(TAG, "opening RTSP stream ${uri.substringBefore('@').substringBefore("://") + "://***@" + uri.substringAfter('@', uri)}")
@@ -89,7 +92,7 @@ class BambuRtspPlayerView(context: Context) : FrameLayout(context) {
         )
         val mediaSource = RtspMediaSource.Factory()
             .setForceUseRtpTcp(true)
-            .setSocketFactory(SdpTolerantSocketFactory(DefaultBambuLanClient.trustAllSocketFactory()))
+            .setSocketFactory(SdpTolerantSocketFactory(BambuTls.RTSPS.socketFactory(serial)))
             .setTimeoutMs(15_000)
             .createMediaSource(MediaItem.fromUri(Uri.parse(uri)))
         player.setMediaSource(mediaSource)

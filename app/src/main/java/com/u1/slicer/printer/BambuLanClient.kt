@@ -12,14 +12,9 @@ import kotlinx.coroutines.sync.withLock
 import org.eclipse.paho.client.mqttv3.MqttException
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 
 interface BambuLanClient {
     suspend fun start(config: BambuConfig, onReport: (String) -> Unit)
@@ -90,7 +85,7 @@ class DefaultBambuLanClient(
             serverUri = serverUri(config),
             username = USERNAME,
             password = config.accessCode,
-            socketFactory = trustAllSocketFactory(),
+            socketFactory = BambuTls.MQTT.socketFactory(config.serial),
         )
         val sessionReady = CompletableDeferred<Unit>()
         session = created
@@ -179,7 +174,7 @@ class DefaultBambuLanClient(
             serverUri = serverUri(config),
             username = USERNAME,
             password = config.accessCode,
-            socketFactory = trustAllSocketFactory(),
+            socketFactory = BambuTls.MQTT.socketFactory(config.serial),
         )
         return try {
             BambuDiagnostics.record("mqtt_probe_started", config)
@@ -602,19 +597,6 @@ class DefaultBambuLanClient(
             return if (serial.length <= 4) "len=${serial.length}" else "len=${serial.length} suffix=${serial.takeLast(4)}"
         }
 
-        internal fun trustAllSocketFactory(): SSLSocketFactory {
-            val trustAll = arrayOf<TrustManager>(
-                object : X509TrustManager {
-                    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                }
-            )
-            return SSLContext.getInstance("TLS").apply {
-                init(null, trustAll, SecureRandom())
-            }.socketFactory
-        }
-
         private data class AmsRoutingPayload(
             val flatMapping: List<Int>,
             val detailedMapping: List<AmsMappingEntry>,
@@ -678,7 +660,14 @@ class DefaultBambuLanClient(
             )
         }
 
-        internal fun mapConnectionError(error: Exception): String = when (error) {
+        internal fun mapConnectionError(error: Exception): String {
+            if (generateSequence<Throwable>(error) { it.cause }.any { it is BambuKeyChanged }) {
+                return BambuKeyChanged.MESSAGE
+            }
+            return connectionErrorMessage(error)
+        }
+
+        private fun connectionErrorMessage(error: Exception): String = when (error) {
             is java.net.ConnectException ->
                 "Connection refused - check IP, access code, and LAN reachability"
             is java.net.UnknownHostException ->

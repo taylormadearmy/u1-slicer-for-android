@@ -9,6 +9,7 @@ class U1SlicerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppForegroundTracker.register()
+        com.u1.slicer.printer.BambuTls.initialize(noBackupFilesDir)
         container = AppContainer(this)
     }
 }

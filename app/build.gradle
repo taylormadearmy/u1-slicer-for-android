@@ -4,6 +4,10 @@ plugins {
     id 'kotlin-kapt'
 }
 
+if (project.hasProperty('isolatedReleaseBuild')) {
+    layout.buildDirectory.set(file('.cxx/release-gate/build'))
+}
+
 android {
     namespace 'com.u1.slicer'
     compileSdk 34
@@ -16,8 +20,8 @@ android {
         applicationId "com.u1.slicer.orca"
         minSdk 26
         targetSdk 34
-        versionCode 515
-        versionName "5.0.15"
+        versionCode 517
+        versionName "6.0.0-beta.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         if (!project.hasProperty('android.testInstrumentationRunnerArguments.listener')) {

@@ -32,7 +32,7 @@ sealed class CameraState {
     data object Connecting : CameraState()
     data class Streaming(val frames: Flow<Bitmap>) : CameraState()
     /** A printer-native live stream rendered by the UI's RTSP player. */
-    data class Rtsp(val uri: String) : CameraState()
+    data class Rtsp(val uri: String, val serial: String) : CameraState()
     data class Error(val message: String) : CameraState()
 }
 

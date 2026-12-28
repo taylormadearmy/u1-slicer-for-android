@@ -446,14 +446,14 @@ fun PrinterScreen(
                     ) {
                         val frame = cameraFrame
                         if (cameraState is CameraState.Rtsp) {
-                            val uri = (cameraState as CameraState.Rtsp).uri
+                            val stream = cameraState as CameraState.Rtsp
                             AndroidView(
                                 factory = { context ->
                                     com.u1.slicer.printer.BambuRtspPlayerView(context).also {
-                                        it.setStreamUri(uri)
+                                        it.setStreamUri(stream.uri, stream.serial)
                                     }
                                 },
-                                update = { it.setStreamUri(uri) },
+                                update = { it.setStreamUri(stream.uri, stream.serial) },
                                 onRelease = { it.release() },
                                 modifier = Modifier
                                     .fillMaxWidth()

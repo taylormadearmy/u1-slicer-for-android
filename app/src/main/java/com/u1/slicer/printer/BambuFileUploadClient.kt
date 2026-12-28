@@ -66,8 +66,8 @@ internal class BambuFtpsPhaseFailure(
 ) : IOException("FTPS $phase failed: ${cause.message ?: cause.javaClass.simpleName}", cause)
 
 class DefaultBambuFileUploadClient(
-    private val sslSocketFactoryProvider: () -> SSLSocketFactory =
-        { DefaultBambuLanClient.trustAllSocketFactory() },
+    private val sslSocketFactoryProvider: (BambuConfig) -> SSLSocketFactory =
+        { BambuTls.FTPS.socketFactory(it.serial) },
     private val sessionFactory: (BambuConfig, SSLSocketFactory) -> BambuFtpsSessionHandle =
         { config, socketFactory ->
             if (BambuFtpsProtocol.usesLegacyASeriesSession(config.model)) {
@@ -137,7 +137,7 @@ class DefaultBambuFileUploadClient(
                         // control session.
                         try {
                             val attemptSocketFactory = try {
-                                sslSocketFactoryProvider()
+                                sslSocketFactoryProvider(config)
                             } catch (error: Exception) {
                                 throw BambuFtpsPhaseFailure(
                                     phase = "tls_context_create",
@@ -178,6 +178,8 @@ class DefaultBambuFileUploadClient(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (e: Exception) {
+                            // A rejected identity must never trigger a retry with plain data.
+                            if (generateSequence<Throwable>(e) { it.cause }.any { it is java.security.cert.CertificateException }) throw e
                             lastError = e
                             if (BambuFtpsUploadRecovery.confirmationTimedOutAfterCompleteTransfer(e)) {
                                 val timeout = e as BambuFtpsTransferConfirmationTimeout
@@ -201,7 +203,7 @@ class DefaultBambuFileUploadClient(
                             val remoteSize = if (shouldVerify) {
                                 Log.w(TAG, "final transfer reply failed for $remoteName in $dataMode, verifying remote size: ${e.message}")
                                 runCatching {
-                                    sessionFactory(config, sslSocketFactoryProvider()).use { session ->
+                                    sessionFactory(config, sslSocketFactoryProvider(config)).use { session ->
                                         session.querySize(remoteName, dataMode)
                                     }
                                 }.onFailure {
