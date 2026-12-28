@@ -5,6 +5,7 @@ import com.u1.slicer.printer.WebcamSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -25,6 +26,13 @@ class MoonrakerClient {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    // A redirect to a login page must never count as an accepted upload or command.
+    private val commandClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
         .build()
 
     var baseUrl: String = ""
@@ -447,11 +455,12 @@ class MoonrakerClient {
      * Upload a G-code file to the printer.
      */
     suspend fun uploadGcode(file: File, filename: String): Boolean = withContext(Dispatchers.IO) {
+        if (filename.isBlank() || !file.isFile || file.length() == 0L) return@withContext false
         try {
             val fileSizeMb = file.length() / (1024 * 1024)
             val timeout = maxOf(30L, minOf(300L, fileSizeMb))
 
-            val uploadClient = client.newBuilder()
+            val uploadClient = commandClient.newBuilder()
                 .writeTimeout(timeout, TimeUnit.SECONDS)
                 .readTimeout(timeout, TimeUnit.SECONDS)
                 .build()
@@ -482,7 +491,7 @@ class MoonrakerClient {
      * Start printing a previously uploaded file.
      */
     suspend fun startPrint(filename: String): Boolean = withContext(Dispatchers.IO) {
-        postCommand("/printer/print/start?filename=$filename")
+        filename.isNotBlank() && postCommand("/printer/print/start", filename)
     }
 
     suspend fun pausePrint(): Boolean = withContext(Dispatchers.IO) {
@@ -533,7 +542,7 @@ class MoonrakerClient {
                 .url(url("/printer/gcode/script"))
                 .post(body)
                 .build()
-            val response = client.newCall(request).execute()
+            val response = commandClient.newCall(request).execute()
             val ok = response.isSuccessful
             response.close()
             ok
@@ -551,7 +560,7 @@ class MoonrakerClient {
         try {
             val body = org.json.JSONObject().put("script", gcode).toString()
                 .toRequestBody("application/json".toMediaType())
-            val response = client.newCall(
+            val response = commandClient.newCall(
                 Request.Builder().url("$baseUrl/printer/gcode/script").post(body).build()
             ).execute()
             val ok = response.isSuccessful
@@ -577,16 +586,15 @@ class MoonrakerClient {
         buildSetHeaterGcode(heater, targetC, maxBedTemperatureC, maxNozzleTemperatureC)
     )
 
-    private fun postCommand(path: String): Boolean {
+    private fun postCommand(path: String, filename: String? = null): Boolean {
         return try {
+            val endpoint = url(path).toHttpUrl().newBuilder()
+            if (filename != null) endpoint.addQueryParameter("filename", filename)
             val request = Request.Builder()
-                .url(url(path))
+                .url(endpoint.build())
                 .post(ByteArray(0).toRequestBody(null))
                 .build()
-            val response = client.newCall(request).execute()
-            val ok = response.isSuccessful
-            response.close()
-            ok
+            commandClient.newCall(request).execute().use { it.isSuccessful }
         } catch (e: Exception) {
             Log.w(TAG, "Command failed ($path): ${e.message}")
             false

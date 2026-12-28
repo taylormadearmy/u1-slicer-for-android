@@ -33,17 +33,27 @@ function Invoke-CheckedAdb {
     & adb -s $Device @AdbArgs
     if ($LASTEXITCODE -ne 0) { throw "ADB failed: $($AdbArgs -join ' ')" }
 }
-$remoteArchive = '/data/local/tmp/u1-reconciliation-restore.tar'
-Invoke-CheckedAdb push $backup $remoteArchive
-Invoke-CheckedAdb shell chmod 644 $remoteArchive
-$remoteHash = (& adb -s $Device shell sha256sum $remoteArchive) -join ''
-if ($LASTEXITCODE -ne 0 -or $remoteHash.Split(' ')[0] -ne $ExpectedSha256.ToLowerInvariant()) {
-    throw 'Device backup checksum mismatch. Refusing to clear app data.'
+$remoteArchive = "/data/local/tmp/u1-restore-$([guid]::NewGuid().ToString('N')).tar"
+try {
+    Invoke-CheckedAdb shell "umask 077 && touch $remoteArchive"
+    Invoke-CheckedAdb push $backup $remoteArchive
+    Invoke-CheckedAdb shell chmod 600 $remoteArchive
+    $remoteHash = (& adb -s $Device shell sha256sum $remoteArchive) -join ''
+    if ($LASTEXITCODE -ne 0 -or $remoteHash.Split(' ')[0] -ne $ExpectedSha256.ToLowerInvariant()) {
+        throw 'Device backup checksum mismatch. Refusing to clear app data.'
+    }
+    $streamHash = (& adb -s $Device shell "cat $remoteArchive | run-as com.u1.slicer.orca sha256sum") -join ''
+    if ($LASTEXITCODE -ne 0 -or $streamHash.Split(' ')[0] -ne $ExpectedSha256.ToLowerInvariant()) {
+        throw 'App cannot read the verified restore stream. Refusing to clear app data.'
+    }
+    Invoke-CheckedAdb shell am force-stop com.u1.slicer.orca
+    # The verified full backup covers every durable app file before this scoped reset.
+    Invoke-CheckedAdb shell pm clear com.u1.slicer.orca
+    # Only the shell needs access to the archive. Pass its contents through stdin.
+    Invoke-CheckedAdb shell "cat $remoteArchive | run-as com.u1.slicer.orca tar -xf -"
+} finally {
+    Invoke-CheckedAdb shell rm -f $remoteArchive
 }
-Invoke-CheckedAdb shell am force-stop com.u1.slicer.orca
-# The verified full backup covers every durable app file before this scoped reset.
-Invoke-CheckedAdb shell pm clear com.u1.slicer.orca
-Invoke-CheckedAdb shell run-as com.u1.slicer.orca tar -xf $remoteArchive
 $restoredTar = Join-Path $evidence 'restored-data.tar'
 $adbExecutable = (Get-Command adb).Source
 # cmd preserves binary stdout on both Windows PowerShell and PowerShell 7.
@@ -63,5 +73,4 @@ $actualManifest = File-Manifest $actualDir
 $difference = Compare-Object $expectedManifest $actualManifest
 if ($difference) { $difference | Out-Host; throw 'Restored sandbox differs from the original backup.' }
 $expectedManifest | Set-Content -LiteralPath (Join-Path $evidence 'verified-file-hashes.tsv')
-Invoke-CheckedAdb shell rm $remoteArchive
 Write-Host "Restored and byte-verified all $($expectedManifest.Count) original app files. The app remains stopped."

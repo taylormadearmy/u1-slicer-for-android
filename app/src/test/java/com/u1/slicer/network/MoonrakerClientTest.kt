@@ -3,27 +3,56 @@ package com.u1.slicer.network
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import org.junit.After
 import org.junit.Assert.*
-import org.junit.Before
 import org.junit.Test
 
-/**
- * Tests for MoonrakerClient using MockWebServer.
- *
- * Note: MoonrakerClient uses android.util.Log internally.
- * These tests will fail on JVM without mocking Log. For full coverage,
- * see the instrumented test variant. These tests verify the HTTP
- * request/response contract.
- *
- * To run these on JVM, you'd need to add a Log stub or use Robolectric.
- * For now these are structured as instrumented-compatible tests.
- */
+/** JVM HTTP contract tests using MockWebServer and Gradle's Android method defaults. */
 class MoonrakerClientTest {
 
-    // These tests document the expected API contract even if they can't
-    // run on pure JVM due to android.util.Log dependency.
-    // Move to androidTest/ if needed.
+    @Test
+    fun startPreservesOneLiteralFilename() = runTest {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200))
+            val client = MoonrakerClient().apply { baseUrl = server.url("/").toString() }
+            val name = "part + 50% & #2?x=1.gcode"
+            assertFalse(client.startPrint(" "))
+            assertTrue(client.startPrint(name))
+            val url = server.takeRequest().requestUrl!!
+            assertEquals("/printer/print/start", url.encodedPath)
+            assertEquals(1, url.querySize)
+            assertEquals(name, url.queryParameter("filename"))
+        }
+    }
+
+    @Test
+    fun redirectToLoginDoesNotConfirmCommand() = runTest {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login"))
+            server.enqueue(MockResponse().setBody("Sign in"))
+            val client = MoonrakerClient().apply { baseUrl = server.url("/").toString() }
+            assertFalse(client.pausePrint())
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun uploadRejectsEmptyFilesAndRedirects() = runTest {
+        val file = java.io.File.createTempFile("moonraker", ".gcode")
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login"))
+                server.enqueue(MockResponse().setBody("Sign in"))
+                val client = MoonrakerClient().apply { baseUrl = server.url("/").toString() }
+                assertFalse(client.uploadGcode(file, file.name))
+                file.writeText("; mock job")
+                assertFalse(client.uploadGcode(file, " "))
+                assertFalse(client.uploadGcode(file, file.name))
+                assertEquals(1, server.requestCount)
+            }
+        } finally {
+            file.delete()
+        }
+    }
 
     // --- URL normalization tests ---
 

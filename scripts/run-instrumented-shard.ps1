@@ -5,7 +5,8 @@ param(
     [ValidatePattern('^[A-Za-z0-9_.$#,]*$')][string]$ClassFilter = '',
     [string]$ExcludedTestsFile = '',
     [Parameter(Mandatory)][string]$ResultsDir,
-    [switch]$IncludeExternalFixtures
+    [switch]$IncludeExternalFixtures,
+    [switch]$RequireBridgeParity
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +46,7 @@ $completionCode = $null
 $command = 'CLASSPATH=$(pm path androidx.test.services) app_process / androidx.test.services.shellexecutor.ShellMain am instrument -w -r' +
     ' -e targetInstrumentation com.u1.slicer.orca.test/androidx.test.runner.AndroidJUnitRunner' +
     ' -e listener com.u1.slicer.TestWorkspaceCleanupListener' +
+    $(if ($RequireBridgeParity) { ' -e requireBridgeParity true' } else { '' }) +
     $(if (!$IncludeExternalFixtures) { ' -e notAnnotation com.u1.slicer.RequiresExternalFixture' } else { '' }) +
     " -e numShards $NumShards -e shardIndex $ShardIndex" +
     $(if ($ClassFilter) { " -e class $ClassFilter" } else { '' }) +

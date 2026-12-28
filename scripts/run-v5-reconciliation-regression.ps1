@@ -12,9 +12,13 @@ param(
     [string]$PriorResultsDir,
     [switch]$ResumeAfterIndependentTests,
     [string]$PriorFocusedResultsDir,
-    [string]$CompletedIndependentEvidence
+    [string]$CompletedIndependentEvidence,
+    [switch]$RequireBridgeParity
 )
 $ErrorActionPreference = 'Stop'
+if ($RequireBridgeParity -and ($CompletedIndependentEvidence -or $ResumeAfterTestSetupFix -or $ResumeAfterIndependentTests)) {
+    throw 'Strict bridge parity requires a fresh full regression run.'
+}
 if ($Device -ne '5A101JEBF24790') { throw 'Only the approved regression Pixel may run this suite.' }
 & "$PSScriptRoot/test-v405-upgrade-arguments.ps1"
 foreach ($path in @($CandidateApk, $TestApk, $Published405Apk, $Published404Apk, $BackupPath)) {
@@ -35,6 +39,7 @@ $results = (Resolve-Path -LiteralPath $ResultsDir).Path
     testSha256 = (Get-FileHash -LiteralPath $TestApk).Hash
     recordedAt = (Get-Date).ToUniversalTime().ToString('o')
     provenance = 'Host inputs recorded before device mutation'
+    requireBridgeParity = [bool]$RequireBridgeParity
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $results 'candidate-input.json')
 $env:ANDROID_SERIAL = $Device
 if ($CompletedIndependentEvidence) {
@@ -175,7 +180,7 @@ try {
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $results 'passed-inputs.json')
     }
     if (!$ResumeAfterTestSetupFix -and !$CompletedIndependentEvidence) {
-        & "$PSScriptRoot/run-instrumented-shard.ps1" -Device $Device -ResultsDir (Join-Path $results 'full-device')
+        & "$PSScriptRoot/run-instrumented-shard.ps1" -Device $Device -ResultsDir (Join-Path $results 'full-device') -RequireBridgeParity:$RequireBridgeParity
     }
     Save-BaselineSnapshots
     $hostEvidence = Join-Path $results 'phase6-printer-host-e2e-requests.json'
