@@ -629,4 +629,66 @@ class SettingsBackupTest {
         org.junit.Assert.assertEquals(listOf(1,2), decoded[0].components)
         org.junit.Assert.assertEquals(listOf(70,30), decoded[0].weights)
     }
+
+    @Test
+    fun `stripConnectionSecrets keeps at-sign in URL paths and tolerates non-string fields`() {
+        val root = JSONObject(
+            """
+            {
+              "printerUrl": "http://user:pass@192.168.1.50:7125/proxy/@printer?apikey=secret#frag",
+              "url": null,
+              "printers": [
+                { "print_host": ["http://a:b@host.local/path/@slot"] }
+              ]
+            }
+            """.trimIndent()
+        )
+        SettingsBackup.stripConnectionSecrets(root)
+        assertEquals("http://192.168.1.50:7125/proxy/@printer", root.getString("printerUrl"))
+        assertTrue(root.isNull("url"))
+    }
+
+    @Test
+    fun `import handles explicit null optional fields on filaments and extruder presets`() {
+        val json = """
+            {
+              "version": 3,
+              "printers": [{
+                "id": "p1",
+                "nickname": "U1",
+                "moonrakerUrl": "http://printer",
+                "extruderPresets": [{
+                  "index": 0,
+                  "color": "#FF0000",
+                  "materialType": "PLA",
+                  "filamentProfileId": null,
+                  "filamentProfileName": null
+                }]
+              }],
+              "activePrinterId": "p1",
+              "filamentProfiles": [{
+                "name": "Null-Safe PLA",
+                "material": "PLA",
+                "nozzleTemp": 210,
+                "bedTemp": 60,
+                "retractLength": 0.8,
+                "retractSpeed": 45,
+                "nozzleTempInitialLayer": null,
+                "flowRatio": null,
+                "enablePressureAdvance": null,
+                "chamberTemperature": null
+              }],
+              "makerWorldCookies": null
+            }
+        """.trimIndent()
+        val plan = RestorePlan.parse(json)
+        val profile = plan.data.filamentProfiles!!.single()
+        assertEquals("Null-Safe PLA", profile.name)
+        assertNull(profile.nozzleTempInitialLayer)
+        assertNull(profile.flowRatio)
+        assertNull(profile.enablePressureAdvance)
+        assertNull(profile.chamberTemperature)
+        assertNull(plan.data.printersConfig!!.active.extruderPresets.single().filamentProfileId)
+        assertNull(plan.data.makerWorldCookies)
+    }
 }

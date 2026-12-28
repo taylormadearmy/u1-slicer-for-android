@@ -9,6 +9,7 @@ import com.u1.slicer.machine.U1NozzlePolicy
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -484,7 +485,7 @@ class ProfileEmbedder(private val context: Context) {
         }
     }
 
-    private fun sanitizeWipeTowerPosition(config: MutableMap<String, Any>, bedSize: Float = 270f) {
+    internal fun sanitizeWipeTowerPosition(config: MutableMap<String, Any>, bedSize: Float = 270f) {
         val towerWidth = getNumeric(config, "prime_tower_width", 35f)
         val towerBrim = maxOf(0f, getNumeric(config, "prime_tower_brim_width", 3f))
         val halfSpan = maxOf(12f, towerWidth / 2f + towerBrim + 6f)
@@ -499,17 +500,20 @@ class ProfileEmbedder(private val context: Context) {
         val raw = config[key] ?: return
         if (raw is List<*>) {
             // buildProfileOverrides writes wipe_tower_x/y as per-extruder lists; clamp each element
-            @Suppress("UNCHECKED_CAST")
-            val list = raw as? MutableList<Any> ?: return
-            for (i in list.indices) {
-                val v = list[i].toString().toFloatOrNull() ?: continue
-                if (v < min || v > max) list[i] = "%.3f".format(v.coerceIn(min, max))
+            // without mutating caller-owned or singleton lists in place.
+            config[key] = raw.mapTo(mutableListOf<Any>()) { element ->
+                val v = element?.toString()?.toFloatOrNull()
+                if (v != null && (v < min || v > max)) {
+                    "%.3f".format(Locale.US, v.coerceIn(min, max))
+                } else {
+                    element ?: ""
+                }
             }
             return
         }
         val value = raw.toString().toFloatOrNull() ?: return
         if (value < min || value > max) {
-            config[key] = "%.3f".format(value.coerceIn(min, max))
+            config[key] = "%.3f".format(Locale.US, value.coerceIn(min, max))
         }
     }
 
@@ -589,7 +593,12 @@ class ProfileEmbedder(private val context: Context) {
 
         ZipFile(inputFile).use { srcZip ->
             writeEmbeddedZip(outputFile) { destZip ->
-                var wroteModelSettings = false
+                // Buffer model_settings / Slic3r_PE_model entries so they are always processed
+                // AFTER 3D/3dmodel.model populates plateReferencedObjectIds (regardless of ZIP
+                // entry order) and so Slic3r_PE_model.config cleanly takes precedence without
+                // ever writing a duplicate Metadata/model_settings.config entry.
+                var deferredSlic3rModelConfig: ByteArray? = null
+                var deferredModelSettings: ByteArray? = null
                 // Sub-plan #2d: when plateId is supplied and we strip unreferenced
                 // resource <object> blocks from the main model, capture the set of
                 // referenced object ids so model_settings.config / Slic3r_PE_model.config
@@ -689,59 +698,13 @@ class ProfileEmbedder(private val context: Context) {
                             }
                         }
 
-                        // Convert Slic3r_PE_model.config → model_settings.config (OrcaSlicer format),
-                        // applying extruder remap so OrcaSlicer uses correct is_extruder_used[N] slots.
+                        // Defer model config entries until after 3D/3dmodel.model is processed.
                         name == "Metadata/Slic3r_PE_model.config" -> {
-                            val content = srcZip.getInputStream(entry).readBytes()
-                            var modelSettings = convertToModelSettings(content, extruderRemap)
-                            // Sub-plan #2d: strip <assemble> + unreferenced <object> blocks
-                            // when plate filtering is active (matches what BambuSanitizer.extractPlate
-                            // did pre-#2d).
-                            if (plateId != null) {
-                                modelSettings = BambuSanitizer.stripAssembleSection(modelSettings)
-                                plateReferencedObjectIds?.let { ids ->
-                                    modelSettings = BambuSanitizer.stripUnreferencedConfigObjects(modelSettings, ids)
-                                }
-                            }
-                            writeDeflated(destZip, "Metadata/model_settings.config", modelSettings.toByteArray())
-                            wroteModelSettings = true
-                            Log.i(TAG, "Converted Slic3r_PE_model.config → model_settings.config" +
-                                    if (extruderRemap != null) " (remap=$extruderRemap)" else "" +
-                                    if (plateId != null) " (plate=$plateId stripped)" else "")
+                            deferredSlic3rModelConfig = srcZip.getInputStream(entry).readBytes()
                         }
 
-                        // Sanitize existing model_settings.config (extractPlate path):
-                        // - Clear stale plater_name values (prevents OrcaSlicer segfault)
-                        // - Clamp off-bed assemble_item transforms (Bambu multi-plate global coords)
-                        // - Apply extruder remap if provided
-                        // - Skip if already written from Slic3r_PE_model.config conversion above
-                        //   (plate-extracted 3MFs can have both entries)
                         name == "Metadata/model_settings.config" -> {
-                            if (wroteModelSettings) {
-                                Log.i(TAG, "Skipping duplicate model_settings.config (already converted from Slic3r_PE_model.config)")
-                            } else {
-                                val content = srcZip.getInputStream(entry).readBytes()
-                                var sanitized = BambuSanitizer.sanitizeModelSettings(content)
-                                if (extruderRemap != null) {
-                                    sanitized = remapModelSettingsExtruders(sanitized, extruderRemap)
-                                }
-                                // Sub-plan #2d: strip <assemble> + unreferenced <object> blocks
-                                // when plate filtering is active. <assemble> referencing
-                                // non-loaded objects causes _handle_start_assemble_item to fail.
-                                if (plateId != null) {
-                                    val sanitizedStr = String(sanitized)
-                                    var stripped = BambuSanitizer.stripAssembleSection(sanitizedStr)
-                                    plateReferencedObjectIds?.let { ids ->
-                                        stripped = BambuSanitizer.stripUnreferencedConfigObjects(stripped, ids)
-                                    }
-                                    sanitized = stripped.toByteArray()
-                                }
-                                writeDeflated(destZip, name, sanitized)
-                                wroteModelSettings = true
-                                Log.i(TAG, "Sanitized model_settings.config" +
-                                        (if (extruderRemap != null) " (remap=$extruderRemap)" else "") +
-                                        (if (plateId != null) " (plate=$plateId stripped)" else ""))
-                            }
+                            deferredModelSettings = srcZip.getInputStream(entry).readBytes()
                         }
 
                         // Layer-change metadata stays on the source/selected-plate file for
@@ -780,6 +743,39 @@ class ProfileEmbedder(private val context: Context) {
                             rawCopyEntry(srcZip, entry, destZip)
                         }
                     }
+                }
+
+                // Write model_settings.config after 3D/3dmodel.model so plateReferencedObjectIds
+                // is always populated regardless of archive entry order. Slic3r_PE_model.config
+                // takes precedence over model_settings.config when both exist.
+                if (deferredSlic3rModelConfig != null) {
+                    var modelSettings = convertToModelSettings(deferredSlic3rModelConfig, extruderRemap)
+                    if (plateId != null) {
+                        modelSettings = BambuSanitizer.stripAssembleSection(modelSettings)
+                        plateReferencedObjectIds?.let { ids ->
+                            modelSettings = BambuSanitizer.stripUnreferencedConfigObjects(modelSettings, ids)
+                        }
+                    }
+                    writeDeflated(destZip, "Metadata/model_settings.config", modelSettings.toByteArray())
+                    Log.i(TAG, "Converted Slic3r_PE_model.config → model_settings.config" +
+                            (if (extruderRemap != null) " (remap=$extruderRemap)" else "") +
+                            (if (plateId != null) " (plate=$plateId stripped)" else ""))
+                } else if (deferredModelSettings != null) {
+                    var sanitized = BambuSanitizer.sanitizeModelSettings(deferredModelSettings)
+                    if (extruderRemap != null) {
+                        sanitized = remapModelSettingsExtruders(sanitized, extruderRemap)
+                    }
+                    if (plateId != null) {
+                        var stripped = BambuSanitizer.stripAssembleSection(String(sanitized))
+                        plateReferencedObjectIds?.let { ids ->
+                            stripped = BambuSanitizer.stripUnreferencedConfigObjects(stripped, ids)
+                        }
+                        sanitized = stripped.toByteArray()
+                    }
+                    writeDeflated(destZip, "Metadata/model_settings.config", sanitized)
+                    Log.i(TAG, "Sanitized model_settings.config" +
+                            (if (extruderRemap != null) " (remap=$extruderRemap)" else "") +
+                            (if (plateId != null) " (plate=$plateId stripped)" else ""))
                 }
 
                 // Inject our config as project_settings.config

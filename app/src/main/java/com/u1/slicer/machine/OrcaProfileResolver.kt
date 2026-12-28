@@ -45,10 +45,17 @@ object OrcaProfileResolver {
                 if (value is JSONArray && inherited != null) {
                     merged.put(key, JSONArray().apply {
                         for (i in 0 until value.length()) {
-                            val fallback = if (inherited is JSONArray) inherited.opt(i) else inherited
+                            val fallback = when {
+                                inherited !is JSONArray -> inherited
+                                i < inherited.length() -> inherited.opt(i)
+                                inherited.length() == 1 -> inherited.opt(0)
+                                else -> null
+                            }
                             put(if (value.optString(i) == "nil") fallback ?: value.get(i) else value.get(i))
                         }
                     })
+                } else if (value is String && value == "nil" && inherited != null) {
+                    // Scalar "nil" inherits the parent value rather than overwriting with "nil".
                 } else merged.put(key, value)
             }
         }

@@ -259,13 +259,13 @@ data class SessionState(
                 val rawInputPath = if (obj.has("rawInputPath")) obj.getString("rawInputPath") else return null
                 val scaleObj = obj.getJSONObject("modelScale")
                 val rotObj = obj.getJSONObject("modelRotation")
-                val customPositions = if (obj.has("customObjectPositions")) {
+                val customPositions = if (!obj.isNull("customObjectPositions")) {
                     val ja = obj.getJSONArray("customObjectPositions")
                     // Downstream restore reads (x, y) PAIRS — odd-length is malformed.
                     if (ja.length() % 2 != 0) return null
                     FloatArray(ja.length()) { i -> ja.getDouble(i).toFloat() }
                 } else null
-                val customTower = if (obj.has("customWipeTowerPos")) {
+                val customTower = if (!obj.isNull("customWipeTowerPos")) {
                     val o = obj.getJSONObject("customWipeTowerPos")
                     o.getDouble("x").toFloat() to o.getDouble("y").toFloat()
                 } else null
@@ -276,9 +276,9 @@ data class SessionState(
                 }
                 // ---- F66 (v3) fields ----
                 val selectedObjectIndex =
-                    if (obj.has("selectedObjectIndex")) obj.getInt("selectedObjectIndex") else null
+                    if (!obj.isNull("selectedObjectIndex")) obj.getInt("selectedObjectIndex") else null
                 val selectedVolumeIndex =
-                    if (obj.has("selectedVolumeIndex")) obj.getInt("selectedVolumeIndex") else null
+                    if (!obj.isNull("selectedVolumeIndex")) obj.getInt("selectedVolumeIndex") else null
                 val perObjectPoses: Map<Int, PerObjectPose> = if (obj.has("perObjectPoses")) {
                     val posesObj = obj.getJSONObject("perObjectPoses")
                     val out = HashMap<Int, PerObjectPose>(posesObj.length())
@@ -379,19 +379,19 @@ data class SessionState(
                 SessionState(
                     modelName = modelName,
                     rawInputPath = rawInputPath,
-                    sourceModelPath = if (obj.has("sourceModelPath")) obj.getString("sourceModelPath") else null,
-                    currentModelPath = if (obj.has("currentModelPath")) obj.getString("currentModelPath") else null,
-                    multiPlateSourcePath = if (obj.has("multiPlateSourcePath")) obj.getString("multiPlateSourcePath") else null,
-                    selectedPlateId = if (obj.has("selectedPlateId")) obj.getInt("selectedPlateId") else null,
+                    sourceModelPath = if (!obj.isNull("sourceModelPath")) obj.getString("sourceModelPath") else null,
+                    currentModelPath = if (!obj.isNull("currentModelPath")) obj.getString("currentModelPath") else null,
+                    multiPlateSourcePath = if (!obj.isNull("multiPlateSourcePath")) obj.getString("multiPlateSourcePath") else null,
+                    selectedPlateId = if (!obj.isNull("selectedPlateId")) obj.getInt("selectedPlateId") else null,
                     modelScale = Triple(scaleObj.getDouble("x").toFloat(), scaleObj.getDouble("y").toFloat(), scaleObj.getDouble("z").toFloat()),
                     modelRotation = Triple(rotObj.getDouble("x").toFloat(), rotObj.getDouble("y").toFloat(), rotObj.getDouble("z").toFloat()),
                     copyCount = obj.getInt("copyCount"),
                     customObjectPositions = customPositions,
                     customWipeTowerPos = customTower,
                     additionalFiles = files,
-                    sliceJobId = if (obj.has("sliceJobId")) obj.getLong("sliceJobId") else null,
-                    gcodeToolSpace = if (obj.has("gcodeToolSpace")) obj.getString("gcodeToolSpace") else null,
-                    sliceTargetId = if (obj.has("sliceTargetId")) obj.getString("sliceTargetId") else null,
+                    sliceJobId = if (!obj.isNull("sliceJobId")) obj.getLong("sliceJobId") else null,
+                    gcodeToolSpace = if (!obj.isNull("gcodeToolSpace")) obj.getString("gcodeToolSpace") else null,
+                    sliceTargetId = if (!obj.isNull("sliceTargetId")) obj.getString("sliceTargetId") else null,
                     wasSliceComplete = obj.optBoolean("wasSliceComplete", false),
                     savedAtEpochMs = obj.getLong("savedAtEpochMs"),
                     appVersionCode = obj.getInt("appVersionCode"),

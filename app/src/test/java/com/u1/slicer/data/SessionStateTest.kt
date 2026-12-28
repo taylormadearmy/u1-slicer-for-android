@@ -228,4 +228,76 @@ class SessionStateTest {
         val old = SessionState.fromJson(stripped)!!
         assertNull(old.sliceTargetId)
     }
+
+    @Test
+    fun fromJson_acceptsExplicitNullOptionalFields() {
+        val json = """
+            {
+              "version": 5,
+              "modelName": "Cube.stl",
+              "rawInputPath": "/cache/cube.stl",
+              "sourceModelPath": null,
+              "currentModelPath": null,
+              "multiPlateSourcePath": null,
+              "selectedPlateId": null,
+              "modelScale": {"x": 1, "y": 1, "z": 1},
+              "modelRotation": {"x": 0, "y": 0, "z": 0},
+              "copyCount": 1,
+              "customObjectPositions": null,
+              "customWipeTowerPos": null,
+              "additionalFiles": [],
+              "sliceJobId": null,
+              "gcodeToolSpace": null,
+              "sliceTargetId": null,
+              "selectedObjectIndex": null,
+              "selectedVolumeIndex": null,
+              "wasSliceComplete": false,
+              "savedAtEpochMs": 1716480000000,
+              "appVersionCode": 515
+            }
+        """.trimIndent()
+        val parsed = SessionState.fromJson(json)
+        assertNotNull("Explicit JSON nulls for optional fields must not fail SessionState restore", parsed)
+        assertNull(parsed!!.sourceModelPath)
+        assertNull(parsed.currentModelPath)
+        assertNull(parsed.multiPlateSourcePath)
+        assertNull(parsed.selectedPlateId)
+        assertNull(parsed.customObjectPositions)
+        assertNull(parsed.customWipeTowerPos)
+        assertNull(parsed.sliceJobId)
+        assertNull(parsed.gcodeToolSpace)
+        assertNull(parsed.sliceTargetId)
+        assertNull(parsed.selectedObjectIndex)
+        assertNull(parsed.selectedVolumeIndex)
+    }
+
+    @Test
+    fun silentBackgroundRestore_restoresMixesColourRemapsAndAdaptiveLayerHeight() {
+        val candidates = listOf(
+            java.io.File("app/src/main/java/com/u1/slicer/SlicerViewModel.kt"),
+            java.io.File("../app/src/main/java/com/u1/slicer/SlicerViewModel.kt"),
+            java.io.File("src/main/java/com/u1/slicer/SlicerViewModel.kt"),
+        )
+        val source = (candidates.firstOrNull { it.exists() }
+            ?: error("SlicerViewModel.kt not found")).readText()
+        val start = source.indexOf("private suspend fun runSilentBackgroundRestore(")
+        assertTrue("runSilentBackgroundRestore not found", start >= 0)
+        val bodyStart = source.indexOf('{', start)
+        var depth = 0
+        var end = bodyStart
+        while (end < source.length) {
+            when (source[end]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) break
+                }
+            }
+            end++
+        }
+        val body = source.substring(bodyStart, end + 1)
+        assertTrue("runSilentBackgroundRestore must restore projectMixes", body.contains("replaceProjectMixes(saved.projectMixes)"))
+        assertTrue("runSilentBackgroundRestore must restore canonicalColourRemaps", body.contains("_canonicalColourRemaps.value = saved.canonicalColourRemaps"))
+        assertTrue("runSilentBackgroundRestore must restore adaptiveLayerHeight", body.contains("applyAdaptiveLayerHeight(saved.adaptiveLayerHeight)"))
+    }
 }

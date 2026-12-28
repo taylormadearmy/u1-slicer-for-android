@@ -8329,6 +8329,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun runSilentBackgroundRestore(saved: SessionState, raw: File) {
         _silentRestoreInProgress.value = true
         try {
+            mixedFilamentManager.replaceProjectMixes(saved.projectMixes)
+            _canonicalColourRemaps.value = saved.canonicalColourRemaps
             loadModelFromFile(raw, preserveDisplayName = saved.modelName, silent = true)
             if (!awaitSilentLoadCompletion()) {
                 Log.w("SlicerVM", "F89 silent restore: load failed or timed out")
@@ -8385,6 +8387,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     if (o != null && v != null) setVolumeExtruder(o, v, slot)
                 }
             }
+            applyAdaptiveLayerHeight(saved.adaptiveLayerHeight)
             val positions = saved.customObjectPositions
             val tower = saved.customWipeTowerPos
             if (saved.importedObjectsExposed) {

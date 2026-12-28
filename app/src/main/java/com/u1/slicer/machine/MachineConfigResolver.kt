@@ -56,7 +56,7 @@ fun resolveActiveMachineSliceConfig(
     resolveTargetedSliceConfig(target, base, machineProfile ?: if (target == SlicerTarget.ElegooCentauriCarbon) {
         com.u1.slicer.slice.GenericMachineProfile.centauriCarbon()
     } else if (target.family == com.u1.slicer.slice.SliceTargetFamily.GENERIC) {
-        com.u1.slicer.slice.GenericMachineProfile.fromJson(profile.machineJson)
+        com.u1.slicer.slice.GenericMachineProfile.fromPersistedJson(profile.machineJson)
     } else null)
 }
 

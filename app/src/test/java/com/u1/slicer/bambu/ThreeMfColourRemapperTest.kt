@@ -69,4 +69,35 @@ class ThreeMfColourRemapperTest {
         }
         input.delete(); output.delete()
     }
+
+    @Test fun `remaps reversed metadata attributes and Bambu default extruder zero`() {
+        val input = kotlin.io.path.createTempFile("attr-order-in", ".3mf").toFile()
+        val output = kotlin.io.path.createTempFile("attr-order-out", ".3mf").toFile()
+        try {
+            ZipOutputStream(input.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("3D/3dmodel.model"))
+                zip.write("<model/>".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("Metadata/model_settings.config"))
+                zip.write(
+                    """<config><object id="1"><metadata value="2" key="extruder"/><part id="2"><metadata key="extruder" value="0"/></part></object></config>"""
+                        .toByteArray()
+                )
+                zip.closeEntry()
+            }
+
+            ThreeMfColourRemapper.remap(input, output, emptyMap(), mapOf(0 to 3, 1 to 4))
+            ZipFile(output).use { zip ->
+                val settings = zip.getInputStream(zip.getEntry("Metadata/model_settings.config"))
+                    .bufferedReader().readText()
+                assertEquals(
+                    """<config><object id="1"><metadata value="4" key="extruder"/><part id="2"><metadata key="extruder" value="3"/></part></object></config>""",
+                    settings,
+                )
+            }
+        } finally {
+            input.delete()
+            output.delete()
+        }
+    }
 }

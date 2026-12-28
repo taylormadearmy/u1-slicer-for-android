@@ -114,6 +114,7 @@ object MultiStlCombiner {
             val bytes = file.readBytes()
             val triCount = ByteBuffer.wrap(bytes, 80, 4)
                 .order(ByteOrder.LITTLE_ENDIAN).int
+            if (triCount <= 0) return null
             val expected = 84L + triCount.toLong() * 50L
             if (expected.toLong() != bytes.size.toLong()) {
                 // ASCII or malformed binary — not supported yet by the combiner.

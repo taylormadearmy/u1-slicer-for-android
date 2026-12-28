@@ -971,6 +971,105 @@ class BambuSanitizerTest {
         }
     }
 
+    @Test
+    fun `3MF transform and wipe tower formatting stay dot-decimal under comma locales`() {
+        val originalLocale = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+
+            val modelXml = """
+                <model><resources/>
+                  <build>
+                    <item objectid="1" transform="1 0 0 0 1 0 0 0 1 420.5 100.25 3"/>
+                    <item objectid="2" transform="1 0 0 0 1 0 0 0 1 440.5 120.25 3"/>
+                  </build>
+                </model>
+            """.trimIndent()
+            val filtered = BambuSanitizer.filterModelToPlate(
+                xml = modelXml,
+                targetPlateId = 1,
+                plateObjectIds = setOf("1", "2"),
+                sourceBedSize = 270f,
+            )
+            assertFalse("filterModelToPlate must never emit comma decimals: $filtered", filtered.contains(','))
+            assertTrue(filtered.contains("1 0 0 0 1 0 0 0 1 125 125 3"))
+            assertTrue(filtered.contains("1 0 0 0 1 0 0 0 1 145 145 3"))
+
+            val settingsXml = """<assemble_item transform="1 0 0 0 1 0 0 0 1 500 20 8"/>"""
+            val sanitizedSettings = String(BambuSanitizer.sanitizeModelSettings(settingsXml.toByteArray()))
+            assertFalse("sanitizeModelSettings must never emit comma decimals: $sanitizedSettings", sanitizedSettings.contains(','))
+            assertTrue(sanitizedSettings.contains("135.000000 135.000000 0.000000"))
+
+            val config = mutableMapOf<String, Any>(
+                "prime_tower_width" to "35",
+                "prime_tower_brim_width" to "3",
+                "wipe_tower_x" to "999",
+                "wipe_tower_y" to listOf("999"),
+            )
+            BambuSanitizer.sanitizeWipeTowerPosition(config)
+            assertEquals("243.500", config["wipe_tower_x"])
+            assertEquals(listOf("243.500"), config["wipe_tower_y"])
+        } finally {
+            java.util.Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `extractPlate strips unreferenced config objects even when model_settings precedes 3dmodel`() {
+        val dir = java.nio.file.Files.createTempDirectory("extract-plate-order-").toFile()
+        try {
+            val input = java.io.File(dir, "input.3mf")
+            java.util.zip.ZipOutputStream(input.outputStream()).use { zip ->
+                // Deliberately put Metadata/model_settings.config BEFORE 3D/3dmodel.model.
+                zip.putNextEntry(java.util.zip.ZipEntry("Metadata/model_settings.config"))
+                zip.write(
+                    """
+                    <config>
+                      <object id="1"><metadata key="extruder" value="1"/></object>
+                      <object id="2"><metadata key="extruder" value="2"/></object>
+                      <assemble><assemble_item object_id="1"/><assemble_item object_id="2"/></assemble>
+                    </config>
+                    """.trimIndent().toByteArray()
+                )
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("3D/3dmodel.model"))
+                zip.write(
+                    """
+                    <model>
+                      <resources>
+                        <object id="1"><mesh/></object>
+                        <object id="2"><mesh/></object>
+                      </resources>
+                      <build>
+                        <item objectid="1" transform="1 0 0 0 1 0 0 0 1 135 135 0"/>
+                        <item objectid="2" transform="1 0 0 0 1 0 0 0 1 500 135 0"/>
+                      </build>
+                    </model>
+                    """.trimIndent().toByteArray()
+                )
+                zip.closeEntry()
+            }
+
+            @Suppress("DEPRECATION")
+            val extracted = BambuSanitizer.extractPlate(
+                inputFile = input,
+                targetPlateId = 1,
+                outputDir = dir,
+                hasPlateJsons = true,
+                plateObjectIds = setOf("1"),
+            )
+            java.util.zip.ZipFile(extracted).use { zip ->
+                val cfg = zip.getInputStream(zip.getEntry("Metadata/model_settings.config"))
+                    .bufferedReader().use { it.readText() }
+                assertTrue("Kept plate object 1 must survive", cfg.contains("""<object id="1">"""))
+                assertFalse("Unreferenced plate object 2 must be stripped regardless of ZIP order", cfg.contains("""<object id="2">"""))
+                assertFalse("<assemble> must be stripped", cfg.contains("<assemble>"))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // Helper: simplified INI parser matching BambuSanitizer's logic
     private fun parseTestIniConfig(content: String): MutableMap<String, Any> {
         val config = mutableMapOf<String, Any>()

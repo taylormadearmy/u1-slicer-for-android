@@ -1,6 +1,7 @@
 package com.u1.slicer.machine
 
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import org.json.JSONObject
@@ -132,12 +133,20 @@ class ProfileCache(private val root: File) {
         val temporary = File(target.parentFile, ".${target.name}.tmp-${System.nanoTime()}")
         try {
             temporary.writeText(text)
-            Files.move(
-                temporary.toPath(),
-                target.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
         } finally {
             if (temporary.exists()) temporary.delete()
         }
@@ -184,7 +193,11 @@ class ProfileCache(private val root: File) {
         private fun safeFile(value: String): String { requireSafeSegment(value); return value }
 
         private fun move(from: File, to: File) {
-            Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            try {
+                Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(from.toPath(), to.toPath())
+            }
         }
     }
 }

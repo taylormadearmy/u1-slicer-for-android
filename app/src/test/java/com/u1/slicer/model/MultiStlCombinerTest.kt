@@ -188,4 +188,16 @@ class MultiStlCombinerTest {
             assertEquals(listOf(oversized), result.oversize)
         }
     }
+
+    @Test fun `combine rejects empty zero-triangle binary STL as failed`() {
+        val emptyStl = writeBinaryStl("empty.stl", emptyList())
+        val good = writeBinaryStl("good.stl", simpleTriangle(0f, 0f))
+        val out = tmp.newFile("combined.stl")
+
+        assertNull(MultiStlCombiner.readGeometry(emptyStl))
+        val result = combine(listOf(emptyStl, good), out)!!
+        assertEquals(listOf(emptyStl), result.failed)
+        assertEquals(listOf(good), result.placedParts.map { it.sourceFile })
+        assertTrue(result.oversize.isEmpty())
+    }
 }

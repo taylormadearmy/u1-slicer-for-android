@@ -9,6 +9,7 @@ import java.io.FilterOutputStream
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.util.Locale
 import java.util.zip.CRC32
 import java.util.zip.CheckedOutputStream
 import java.util.zip.ZipEntry
@@ -805,14 +806,14 @@ object BambuSanitizer {
 """)
                     val faceCount = countTriangles(meshXml)
                     // Component ref with the COMPONENT transform (not combined with build)
-                    val tStr = component.transform.joinToString(" ") { "%.9f".format(it) }
+                    val tStr = component.transform.joinToString(" ") { "%.9f".format(Locale.US, it) }
                     componentRefs.append("""      <component objectid="$meshId" transform="$tStr"/>
 """)
                     partInfos.add(PartInfo(faceCount, extruder, meshObjectId = meshId, subtype = subtype))
                 } else {
                     // Fallback: p:path component reference (preserves original structure)
                     Log.w(TAG, "Could not inline mesh for component ${component.path}/${component.objectId}, using component ref")
-                    val tStr = component.transform.joinToString(" ") { "%.9f".format(it) }
+                    val tStr = component.transform.joinToString(" ") { "%.9f".format(Locale.US, it) }
                     componentRefs.append("""      <component p:path="${component.path}" objectid="${component.objectId}" transform="$tStr"/>
 """)
                     val faceCount = parts[idx].faceCount
@@ -828,7 +829,7 @@ object BambuSanitizer {
 $componentRefs    </components>
   </object>
 """
-            val tStr = buildTransform.joinToString(" ") { "%.9f".format(it) }
+            val tStr = buildTransform.joinToString(" ") { "%.9f".format(Locale.US, it) }
             val buildItem = """    <item objectid="$parentId" transform="$tStr"/>
 """
 
@@ -1107,7 +1108,7 @@ $componentRefs    </components>
                     newVals[9] = sourceBedCenter
                     newVals[10] = sourceBedCenter
                     newVals[11] = 0f
-                    prefix + newVals.joinToString(" ") { "%.6f".format(it) } + suffix
+                    prefix + newVals.joinToString(" ") { "%.6f".format(Locale.US, it) } + suffix
                 } else {
                     match.value
                 }
@@ -1427,13 +1428,13 @@ $componentRefs    </components>
         if (raw is List<*>) {
             config[key] = raw.map { element ->
                 val v = element?.toString()?.toFloatOrNull() ?: return@map element
-                if (v < min || v > max) "%.3f".format(v.coerceIn(min, max)) else element
+                if (v < min || v > max) "%.3f".format(Locale.US, v.coerceIn(min, max)) else element
             }
             return
         }
         val value = raw.toString().toFloatOrNull() ?: return
         if (value < min || value > max) {
-            config[key] = "%.3f".format(value.coerceIn(min, max))
+            config[key] = "%.3f".format(Locale.US, value.coerceIn(min, max))
         }
     }
 
@@ -1679,7 +1680,8 @@ $componentRefs    </components>
             // objects from config.  This keeps plate files lean when the original
             // file has many plates.
             var referencedObjectIds: Set<String>? = null
-            var wroteModelSettings = false
+            var deferredModelSettings: ByteArray? = null
+            var deferredSlic3rModelConfig: ByteArray? = null
 
             ZipOutputStream(FileOutputStream(outputFile)).use { destZip ->
                 for (entry in srcZip.entries()) {
@@ -1703,23 +1705,10 @@ $componentRefs    </components>
                             writeStored(destZip, entry.name, content)
                         }
                         entry.name == "Metadata/model_settings.config" -> {
-                            wroteModelSettings = true
-                            // Strip <assemble> section and unreferenced object entries
-                            var stripped = stripAssembleSection(String(content))
-                            val refIds = referencedObjectIds
-                            if (refIds != null) {
-                                stripped = stripUnreferencedConfigObjects(stripped, refIds)
-                            }
-                            writeStored(destZip, entry.name, stripped.toByteArray())
+                            deferredModelSettings = content
                         }
                         entry.name == "Metadata/Slic3r_PE_model.config" -> {
-                            // Strip unreferenced object entries from PrusaSlicer config too
-                            var text = String(content)
-                            val refIds = referencedObjectIds
-                            if (refIds != null) {
-                                text = stripUnreferencedConfigObjects(text, refIds)
-                            }
-                            writeStored(destZip, entry.name, text.toByteArray())
+                            deferredSlic3rModelConfig = content
                         }
                         entry.name == "Metadata/custom_gcode_per_layer.xml" -> {
                             val filtered = filterCustomGcodePerLayer(String(content), targetPlateId)
@@ -1731,7 +1720,23 @@ $componentRefs    </components>
                     }
                 }
 
-                if (!wroteModelSettings) {
+                deferredModelSettings?.let { content ->
+                    // Strip <assemble> section and unreferenced object entries
+                    var stripped = stripAssembleSection(String(content))
+                    referencedObjectIds?.let { refIds ->
+                        stripped = stripUnreferencedConfigObjects(stripped, refIds)
+                    }
+                    writeStored(destZip, "Metadata/model_settings.config", stripped.toByteArray())
+                }
+                deferredSlic3rModelConfig?.let { content ->
+                    var text = String(content)
+                    referencedObjectIds?.let { refIds ->
+                        text = stripUnreferencedConfigObjects(text, refIds)
+                    }
+                    writeStored(destZip, "Metadata/Slic3r_PE_model.config", text.toByteArray())
+                }
+
+                if (deferredModelSettings == null) {
                     val effectiveExtruderMap = objectExtruderMap
                         ?.filterKeys { key -> referencedObjectIds?.contains(key) ?: true }
                         ?.filterValues { value -> value > 0 }
@@ -2195,7 +2200,7 @@ $componentRefs    </components>
 
     /** Formats a coordinate float as a compact decimal string (no trailing zeros). */
     private fun formatCoord(v: Float): String =
-        "%.4f".format(v).trimEnd('0').trimEnd('.').ifEmpty { "0" }
+        "%.4f".format(Locale.US, v).trimEnd('0').trimEnd('.').ifEmpty { "0" }
 
     /**
      * Resets XY translation in a build item's `transform` to the Bambu source-bed centre,

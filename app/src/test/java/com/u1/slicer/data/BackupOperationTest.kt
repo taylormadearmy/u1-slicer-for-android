@@ -46,6 +46,7 @@ class BackupOperationTest {
             "bad", """{"version":3}""", """{"version":3,"printerUrl":"x","processProfiles":[{}]}""",
             """{"version":3,"sliceConfig":{"layerHeight":"bad"}}""",
             """{"version":3,"slicingOverrides":{"layerHeight":{"mode":"bad"}}}""",
+            """{"version":3,"slicingOverrides":{"layerHeight":{"mode":"OVERRIDE","value":"bad"}}}""",
             """{"version":3,"printerUrl":"x"} garbage""",
         )) {
             operation.preview { json.byteInputStream() }

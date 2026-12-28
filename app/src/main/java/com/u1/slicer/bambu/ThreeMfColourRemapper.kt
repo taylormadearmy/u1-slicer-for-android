@@ -10,7 +10,9 @@ import java.util.zip.ZipOutputStream
 /** Produces a disposable physical/mix-tool-space 3MF; source files are never changed. */
 object ThreeMfColourRemapper {
     private val paintAttr = Pattern.compile("""((?:paint_color|mmu_segmentation|slic3rpe:mmu_segmentation)=\")([^"]+)(\")""")
-    private val extruderMetadata = Pattern.compile("""(<metadata\b[^>]*key=\"extruder\"[^>]*value=\")([0-9]+)(\")""")
+    private val extruderMetadata = Pattern.compile(
+        """(<metadata\b[^>]*?(?:key="extruder"[^>]*?value="|value="(?=[^"]*"[^>]*?key="extruder")))([0-9]+)(")"""
+    )
 
     fun remap(
         input: File,
@@ -67,8 +69,10 @@ object ThreeMfColourRemapper {
 
     private fun rewriteModelSettings(bytes: ByteArray, fileToTool: Map<Int, Int>): ByteArray =
         rewriteAttributes(bytes, extruderMetadata) { value ->
-            val sourceIndex = value.toIntOrNull()?.minus(1)
-            val state = sourceIndex?.let(fileToTool::get) ?: value.toInt()
+            val raw = value.toIntOrNull() ?: return@rewriteAttributes value
+            // Bambu Studio uses extruder="0" for the default first filament (fileIndex 0).
+            val sourceIndex = if (raw == 0) 0 else raw - 1
+            val state = fileToTool[sourceIndex] ?: raw
             state.toString()
         }
 
@@ -77,7 +81,7 @@ object ThreeMfColourRemapper {
         pattern: Pattern,
         transform: (String) -> String,
     ): ByteArray {
-        val xml = String(bytes)
+        val xml = String(bytes, Charsets.UTF_8)
         // Kotlin Regex.replace resets Android's native matcher for every match,
         // copying the entire XML each time. Reuse one matcher for painted meshes.
         val matcher = pattern.matcher(xml)
@@ -89,6 +93,6 @@ object ThreeMfColourRemapper {
             copiedUntil = matcher.end(2)
         }
         rewritten.append(xml, copiedUntil, xml.length)
-        return rewritten.toString().toByteArray()
+        return rewritten.toString().toByteArray(Charsets.UTF_8)
     }
 }

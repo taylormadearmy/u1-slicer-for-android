@@ -5,6 +5,7 @@ import com.u1.slicer.data.Printer
 import com.u1.slicer.data.MachineKind
 import com.u1.slicer.slice.GenericMachineProfile
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -104,12 +105,20 @@ class MachineProfileRepository(
         val temporary = File(target.parentFile, ".${target.name}.tmp-${System.nanoTime()}")
         try {
             temporary.writeText(profile.machineJson)
-            Files.move(
-                temporary.toPath(),
-                target.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    temporary.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
         } finally {
             if (temporary.exists()) temporary.delete()
         }
@@ -135,7 +144,7 @@ class MachineProfileRepository(
     }
 
     private fun readCached(file: File): MachineProfile? = runCatching {
-        MachineProfile.fromResolvedOrcaJson(file.readText(), MachineFamily.GENERIC)
+        MachineProfile.fromSnapshot(GenericMachineProfile.fromPersistedJson(file.readText()))
     }.getOrNull()
 
     companion object {

@@ -221,4 +221,32 @@ class LegacyMachineProfileBindingTest {
         assertEquals(270f, repository.activeFor(u1).bedSizeX)
         assertEquals(4, repository.extruderCountFor(u1))
     }
+
+    @Test fun `persisted v405 single-nozzle cached profile with SEMM flag stays loadable and sliceable`() {
+        val cache = temporary.newFolder()
+        val repository = repository(cache)
+        val legacyJson = JSONObject(requireNotNull(javaClass.classLoader?.getResource("machine/generic_klipper_300.json")).readText())
+            .put("single_extruder_multi_material", "1")
+            .toString()
+        val snapshot = GenericMachineProfile.fromPersistedJson(legacyJson)
+        val profile = MachineProfile.fromSnapshot(snapshot)
+        File(cache, "${profile.id}.json").writeText(legacyJson)
+
+        val loaded = repository.byId(profile.id)
+        assertEquals(profile.id, loaded?.id)
+
+        val printer = Printer("legacy-semm", "Legacy SEMM", machineProfileId = profile.id)
+        val restored = restore(printer, repository)
+        assertTrue(isLocalSliceAvailable(restored))
+        assertEquals(snapshot.fingerprint, restored.machineProfile?.fingerprint)
+
+        val resolved = resolveActiveMachineSliceConfig(
+            target = SlicerTarget.GenericKlipper,
+            profile = requireNotNull(loaded),
+            base = com.u1.slicer.data.SliceConfig(),
+            machineProfile = null,
+        )
+        assertEquals(300f, resolved.bedSizeX)
+        assertEquals("GENERIC_KLIPPER", resolved.machineTarget)
+    }
 }

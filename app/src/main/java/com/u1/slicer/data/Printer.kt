@@ -243,7 +243,7 @@ data class Printer(
                     index = o.getInt("index"),
                     color = o.optString("color", "#FFFFFF"),
                     materialType = o.optString("materialType", "PLA"),
-                    filamentProfileId = if (o.has("filamentProfileId")) o.getLong("filamentProfileId") else null,
+                    filamentProfileId = if (!o.isNull("filamentProfileId")) o.getLong("filamentProfileId") else null,
                 )
             }
         }

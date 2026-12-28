@@ -17,6 +17,17 @@ class OrcaProfileResolverTest {
         assertEquals("240", temperatures.getString(1))
     }
 
+    @Test fun `scalar nil and expanded array nil inherit from parent`() {
+        val result = OrcaProfileResolver.resolve(
+            """{"name":"Child","inherits":"Base","machine_pause_gcode":"nil","nozzle_temperature":["215","nil"]}""",
+        ) { """{"name":"Base","machine_pause_gcode":"M600","nozzle_temperature":["220"]}""" }
+        val resolved = JSONObject(requireNotNull(result))
+        assertEquals("M600", resolved.getString("machine_pause_gcode"))
+        val temperatures = resolved.getJSONArray("nozzle_temperature")
+        assertEquals("215", temperatures.getString(0))
+        assertEquals("220", temperatures.getString(1))
+    }
+
     @Test
     fun `resolves inherits chain with child wins and inherited keys`() {
         val profiles = mapOf(

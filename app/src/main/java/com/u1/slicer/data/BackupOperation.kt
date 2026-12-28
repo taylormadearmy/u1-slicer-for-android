@@ -78,7 +78,7 @@ internal class RestorePlan private constructor(
                         val slots = record.getJSONArray("extruderPresets")
                         for (j in 0 until slots.length()) {
                             val slot = slots.getJSONObject(j)
-                            if (slot.has("filamentProfileName")) {
+                            if (!slot.isNull("filamentProfileName")) {
                                 links[printer.id to slot.getInt("index")] = slot.getString("filamentProfileName")
                             }
                         }

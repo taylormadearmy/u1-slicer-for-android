@@ -28,10 +28,19 @@ object SettingsBackup {
                     "apikey", "username", "password", "accesstoken", "refreshtoken" -> value.remove(key)
                     "accesscode", "serial" -> value.put(key, "") // required by legacy Bambu readers
                     "ip", "url", "printhost", "moonrakerurl", "printerurl" -> {
-                        val address = value.getString(key).substringBefore('?').substringBefore('#')
-                        val scheme = address.substringBefore("://", "")
-                        val host = address.substringAfter("://").substringAfterLast('@')
-                        value.put(key, if (scheme.isEmpty()) host else "$scheme://$host")
+                        when (val raw = value.opt(key)) {
+                            is String -> {
+                                val address = raw.substringBefore('?').substringBefore('#')
+                                val scheme = address.substringBefore("://", "")
+                                val afterScheme = if (scheme.isEmpty()) address else address.substringAfter("://")
+                                val pathStart = afterScheme.indexOf('/')
+                                val authority = if (pathStart < 0) afterScheme else afterScheme.substring(0, pathStart)
+                                val path = if (pathStart < 0) "" else afterScheme.substring(pathStart)
+                                val host = authority.substringAfterLast('@')
+                                value.put(key, if (scheme.isEmpty()) "$host$path" else "$scheme://$host$path")
+                            }
+                            is JSONArray, is JSONObject -> stripConnectionSecrets(raw)
+                        }
                     }
                     else -> stripConnectionSecrets(value.get(key))
                 }
@@ -77,7 +86,7 @@ object SettingsBackup {
                             put("index", slot - 1)
                             put("color", obj.optString("color", "#FFFFFF"))
                             put("materialType", obj.optString("materialType", "PLA"))
-                            if (obj.has("filamentProfileId")) put("filamentProfileId", obj.getLong("filamentProfileId"))
+                            if (!obj.isNull("filamentProfileId")) put("filamentProfileId", obj.getLong("filamentProfileId"))
                         })
                     }
                     converted.toString()
@@ -106,7 +115,7 @@ object SettingsBackup {
             printersConfig = printersConfig,
             filamentProfiles = root.optJSONArray("filamentProfiles")?.let { parseFilamentProfilesArray(it) },
             processProfilesConfig = processProfilesConfig,
-            makerWorldCookies = if (root.has("makerWorldCookies")) root.getString("makerWorldCookies") else null,
+            makerWorldCookies = if (!root.isNull("makerWorldCookies")) root.getString("makerWorldCookies") else null,
         )
     }
 
@@ -213,6 +222,13 @@ object SettingsBackup {
     // The storage readers accept missing fields for migration. Reject malformed
     // supplied settings before those readers can silently substitute defaults.
     internal fun validateSettings(root: JSONObject) {
+        fun checkValueType(value: Any, expected: Any) {
+            when (expected) {
+                is Number -> require(value is Number && value.toFloat().isFinite())
+                is Boolean -> require(value is Boolean)
+                is String -> require(value is String)
+            }
+        }
         fun checkFields(input: JSONObject, schema: JSONObject) {
             val fields = input.keys().asSequence().filter { schema.has(it) }.toList()
             require(fields.isNotEmpty())
@@ -225,7 +241,14 @@ object SettingsBackup {
                     is JSONObject -> {
                         require(value is JSONObject)
                         checkFields(value, expected)
-                        if (expected.has("mode")) OverrideMode.valueOf(value.getString("mode"))
+                        if (expected.has("mode")) {
+                            OverrideMode.valueOf(value.getString("mode"))
+                            if (!value.isNull("value")) {
+                                SlicingOverrides.ORCA_DEFAULTS[key]?.let { defaultVal ->
+                                    checkValueType(value.get("value"), defaultVal)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -342,7 +365,7 @@ object SettingsBackup {
                     color = obj.optString("color", "#FFFFFF"),
                     materialType = obj.optString("materialType", "PLA")
                 ),
-                filamentProfileName = if (obj.has("filamentProfileName")) obj.getString("filamentProfileName") else null
+                filamentProfileName = if (!obj.isNull("filamentProfileName")) obj.getString("filamentProfileName") else null
             )
         }
     }
@@ -395,24 +418,24 @@ object SettingsBackup {
                 retractSpeed = obj.optDouble("retractSpeed", 45.0).toFloat(),
                 color = obj.optString("color", "#808080"),
                 density = obj.optDouble("density", 1.24).toFloat(),
-                // F91: nullable round-trip — absent in v1/v2 backups, falls back to null.
-                nozzleTempInitialLayer = if (obj.has("nozzleTempInitialLayer")) obj.getInt("nozzleTempInitialLayer") else null,
-                bedTempInitialLayer = if (obj.has("bedTempInitialLayer")) obj.getInt("bedTempInitialLayer") else null,
-                flowRatio = if (obj.has("flowRatio")) obj.getDouble("flowRatio").toFloat() else null,
-                maxVolumetricSpeed = if (obj.has("maxVolumetricSpeed")) obj.getDouble("maxVolumetricSpeed").toFloat() else null,
-                filamentCost = if (obj.has("filamentCost")) obj.getDouble("filamentCost").toFloat() else null,
-                fanMinSpeed = if (obj.has("fanMinSpeed")) obj.getInt("fanMinSpeed") else null,
-                fanMaxSpeed = if (obj.has("fanMaxSpeed")) obj.getInt("fanMaxSpeed") else null,
-                overhangFanSpeed = if (obj.has("overhangFanSpeed")) obj.getInt("overhangFanSpeed") else null,
-                additionalCoolingFanSpeed = if (obj.has("additionalCoolingFanSpeed")) obj.getInt("additionalCoolingFanSpeed") else null,
-                slowDownLayerTime = if (obj.has("slowDownLayerTime")) obj.getDouble("slowDownLayerTime").toFloat() else null,
-                slowDownMinSpeed = if (obj.has("slowDownMinSpeed")) obj.getDouble("slowDownMinSpeed").toFloat() else null,
-                closeFanFirstLayers = if (obj.has("closeFanFirstLayers")) obj.getInt("closeFanFirstLayers") else null,
-                fullFanSpeedLayer = if (obj.has("fullFanSpeedLayer")) obj.getInt("fullFanSpeedLayer") else null,
-                enablePressureAdvance = if (obj.has("enablePressureAdvance")) obj.getBoolean("enablePressureAdvance") else null,
-                pressureAdvance = if (obj.has("pressureAdvance")) obj.getDouble("pressureAdvance").toFloat() else null,
-                filamentMinimalPurgeOnWipeTower = if (obj.has("filamentMinimalPurgeOnWipeTower")) obj.getDouble("filamentMinimalPurgeOnWipeTower").toFloat() else null,
-                chamberTemperature = if (obj.has("chamberTemperature")) obj.getInt("chamberTemperature") else null,
+                // F91: nullable round-trip — absent or null in backups, falls back to null.
+                nozzleTempInitialLayer = if (!obj.isNull("nozzleTempInitialLayer")) obj.getInt("nozzleTempInitialLayer") else null,
+                bedTempInitialLayer = if (!obj.isNull("bedTempInitialLayer")) obj.getInt("bedTempInitialLayer") else null,
+                flowRatio = if (!obj.isNull("flowRatio")) obj.getDouble("flowRatio").toFloat() else null,
+                maxVolumetricSpeed = if (!obj.isNull("maxVolumetricSpeed")) obj.getDouble("maxVolumetricSpeed").toFloat() else null,
+                filamentCost = if (!obj.isNull("filamentCost")) obj.getDouble("filamentCost").toFloat() else null,
+                fanMinSpeed = if (!obj.isNull("fanMinSpeed")) obj.getInt("fanMinSpeed") else null,
+                fanMaxSpeed = if (!obj.isNull("fanMaxSpeed")) obj.getInt("fanMaxSpeed") else null,
+                overhangFanSpeed = if (!obj.isNull("overhangFanSpeed")) obj.getInt("overhangFanSpeed") else null,
+                additionalCoolingFanSpeed = if (!obj.isNull("additionalCoolingFanSpeed")) obj.getInt("additionalCoolingFanSpeed") else null,
+                slowDownLayerTime = if (!obj.isNull("slowDownLayerTime")) obj.getDouble("slowDownLayerTime").toFloat() else null,
+                slowDownMinSpeed = if (!obj.isNull("slowDownMinSpeed")) obj.getDouble("slowDownMinSpeed").toFloat() else null,
+                closeFanFirstLayers = if (!obj.isNull("closeFanFirstLayers")) obj.getInt("closeFanFirstLayers") else null,
+                fullFanSpeedLayer = if (!obj.isNull("fullFanSpeedLayer")) obj.getInt("fullFanSpeedLayer") else null,
+                enablePressureAdvance = if (!obj.isNull("enablePressureAdvance")) obj.getBoolean("enablePressureAdvance") else null,
+                pressureAdvance = if (!obj.isNull("pressureAdvance")) obj.getDouble("pressureAdvance").toFloat() else null,
+                filamentMinimalPurgeOnWipeTower = if (!obj.isNull("filamentMinimalPurgeOnWipeTower")) obj.getDouble("filamentMinimalPurgeOnWipeTower").toFloat() else null,
+                chamberTemperature = if (!obj.isNull("chamberTemperature")) obj.getInt("chamberTemperature") else null,
             )
         }
     }
