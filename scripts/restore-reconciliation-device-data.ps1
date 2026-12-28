@@ -30,6 +30,9 @@ New-Item -ItemType Directory -Path $expectedDir, $actualDir | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Cannot extract expected sandbox.' }
 function Invoke-CheckedAdb {
     param([Parameter(ValueFromRemainingArguments)][string[]]$AdbArgs)
+    # Windows PowerShell treats redirected adb progress on stderr as an
+    # exception under Stop. Check the process exit code for transfer failures.
+    $ErrorActionPreference = 'Continue'
     & adb -s $Device @AdbArgs
     if ($LASTEXITCODE -ne 0) { throw "ADB failed: $($AdbArgs -join ' ')" }
 }

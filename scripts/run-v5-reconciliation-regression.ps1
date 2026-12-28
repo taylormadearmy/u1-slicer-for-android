@@ -13,7 +13,8 @@ param(
     [switch]$ResumeAfterIndependentTests,
     [string]$PriorFocusedResultsDir,
     [string]$CompletedIndependentEvidence,
-    [switch]$RequireBridgeParity
+    [switch]$RequireBridgeParity,
+    [ValidatePattern('^[A-Za-z0-9_.$#,]*$')][string]$AdditionalFocusedTests = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($RequireBridgeParity -and ($CompletedIndependentEvidence -or $ResumeAfterTestSetupFix -or $ResumeAfterIndependentTests)) {
@@ -170,6 +171,7 @@ try {
     Invoke-CheckedAdb shell am force-stop com.u1.slicer.orca
     Invoke-CheckedAdb shell pm clear com.u1.slicer.orca
     $focusedClasses = 'com.u1.slicer.slicing.GenericKlipperNativeConfigTest,com.u1.slicer.slicing.GenericIndependentExtruderNativeTest,com.u1.slicer.ui.printer.PrinterEditDialogInstrumentedTest'
+    if ($AdditionalFocusedTests) { $focusedClasses += ",$AdditionalFocusedTests" }
     if ($ResumeAfterTestSetupFix) { $focusedClasses += ',com.u1.slicer.slicing.GcodeBaselineDiffTest,com.u1.slicer.slicing.MarlinFlavorTest,com.u1.slicer.slicing.SingleExtruderMachineTest' }
     if (!$ResumeAfterIndependentTests -and !$CompletedIndependentEvidence) {
         & "$PSScriptRoot/run-instrumented-shard.ps1" -Device $Device `

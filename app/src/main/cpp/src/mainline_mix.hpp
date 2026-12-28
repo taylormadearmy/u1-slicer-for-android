@@ -131,9 +131,27 @@ inline void configureMainlineTools(Slic3r::DynamicPrintConfig& cfg, const std::s
     // Print::apply normalizes invalid assignments and drops out-of-range
     // paint. Check the completed palette first, using its exact alias rules.
     const auto* mixed = cfg.option<ConfigOptionBools>("filament_is_mixed");
-    const bool fold_h2c = TriangleSelector::use_h2c_aliases(n, mixed && has_any_mixed_filament(mixed->values));
-    if (usesMaterialBeyondPalette(model, n, fold_h2c))
-        throw std::invalid_argument("Model or paint tool exceeds the selected filament palette");
+    const bool has_mixes = mixed && has_any_mixed_filament(mixed->values);
+    const bool fold_h2c = TriangleSelector::use_h2c_aliases(n, has_mixes);
+    if (usesMaterialBeyondPalette(model, n, fold_h2c)) {
+        // ProfileEmbedder can intentionally target fewer tools than the source
+        // (e.g. a painted project on single-nozzle Marlin). In that case the
+        // source IDs are not direct tool assignments. Keep Orca's compact
+        // projection, but never apply that fallback to a virtual recipe.
+        const auto* marker = project.option<ConfigOptionString>("snapmaker_authored_profile");
+        const bool embedded_target = marker && marker->value == "1";
+        const bool single_generic = n == 1 && heads == 1 && target.rfind("GENERIC", 0) == 0 &&
+                                    project.has("filament_colour");
+        // H2D imports can carry a desktop library of pairwise blends in the
+        // incoming recipe string. The Bambu path projects source paint onto
+        // AMS channels and does not install that library as virtual tools.
+        const bool h2d_projection = target == "BAMBU_H2D" && model.is_mm_painted() && n == physical;
+        if (has_mixes || (!h2d_projection && (explicitRecipe || (!embedded_target && !single_generic))))
+            throw std::invalid_argument("Model or paint tool exceeds the selected filament palette (" +
+                target + ", " + std::to_string(physical) + " physical, " + std::to_string(n - physical) +
+                " virtual, " + (model.is_mm_painted() ? "painted" : "unpainted") + ")");
+        SAPIL_LOGW("Project contains source material IDs outside its %zu-slot target", n);
+    }
     const auto* support = cfg.option<ConfigOptionBool>("enable_support");
     const auto* raft = cfg.option<ConfigOptionInt>("raft_layers");
     if ((support && support->value) || (raft && raft->value > 0)) {
