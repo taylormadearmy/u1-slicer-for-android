@@ -365,6 +365,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     internal val nativeLib: NativeLibrary get() = native
     private val diagnostics = DiagnosticsStore(application)
     private val container = (application as U1SlicerApplication).container
+    internal var lastFreshSlice: SliceResult? = null
+        private set
     private val settingsRepo = container.settingsRepository
     private val printersRepo = container.printersRepository
     private val processProfilesRepo = container.processProfilesRepository
@@ -7463,6 +7465,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                         lastSliceJobId = jobId
                         _latestSliceArtifact.value = artifact
                         val completed = result.copy(gcodePath = finalGcodeFile.absolutePath)
+                        lastFreshSlice = completed
+                        container.appInfo.recordSlice()
                         _state.value = SlicerState.SliceComplete(completed)
                         markSessionDirty()
                     }

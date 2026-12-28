@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -54,27 +53,21 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import com.u1.slicer.BMAC_URL
+import com.u1.slicer.appInfo
+import com.u1.slicer.SupportOptions
+import com.u1.slicer.V6Highlights
+import com.u1.slicer.UpdateCheckState
 import com.u1.slicer.util.toFloatLenient
 import com.u1.slicer.BuildConfig
 import com.u1.slicer.GITHUB_URL
 import com.u1.slicer.SlicerViewModel
 import com.u1.slicer.U1SlicerApplication
-import com.u1.slicer.network.UpdateChecker
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import com.u1.slicer.data.OverrideMode
 import com.u1.slicer.data.OverrideValue
 import com.u1.slicer.data.SlicingOverrides
 import com.u1.slicer.printer.PrinterViewModel
-
-private sealed interface UpdateCheckState {
-    data object Idle : UpdateCheckState
-    data object Checking : UpdateCheckState
-    data class Available(val version: String, val downloadUrl: String, val releaseUrl: String) : UpdateCheckState
-    data object UpToDate : UpdateCheckState
-    data class Error(val message: String) : UpdateCheckState
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -169,6 +162,163 @@ fun SettingsScreen(
         ) {
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
+            val info = appInfo()
+            val updateState = info.update
+            var downloadProgress by remember { mutableStateOf<Float?>(null) }
+            SettingsSection("Your One Slicer") {
+                Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
+                val engine = remember { viewModel.nativeLib.getCoreVersion().substringBefore(" (").replace("Mainline Orca ", "OrcaSlicer ") }
+                Text("Powered by $engine", style = MaterialTheme.typography.bodySmall)
+                // Check for Updates row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = updateState !is UpdateCheckState.Checking) {
+                            info.check(manual = true)
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Check for Updates", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    when (val s = updateState) {
+                        is UpdateCheckState.Idle -> Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Check for updates",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                        is UpdateCheckState.Checking -> CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                        is UpdateCheckState.UpToDate -> Text(
+                            "Up to date",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                        is UpdateCheckState.Available -> Text(
+                            "v${s.version} available",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        is UpdateCheckState.Error -> Text(
+                            "Check failed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+
+                // Download row (only shown when update is available)
+                if (updateState is UpdateCheckState.Available) {
+                    val available = updateState as UpdateCheckState.Available
+                    val isDownloading = downloadProgress != null
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isDownloading) {
+                                    scope.launch {
+                                        downloadProgress = 0f
+                                        try {
+                                            val apkFile = File(context.cacheDir, "u1-slicer-update.apk")
+                                            withContext(Dispatchers.IO) {
+                                                val client = OkHttpClient.Builder()
+                                                    .connectTimeout(30, TimeUnit.SECONDS)
+                                                    .readTimeout(120, TimeUnit.SECONDS)
+                                                    .build()
+                                                val response = client.newCall(
+                                                    Request.Builder().url(available.downloadUrl).build()
+                                                ).execute()
+                                                if (!response.isSuccessful) {
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Download failed: HTTP ${response.code}", Toast.LENGTH_LONG).show()
+                                                        downloadProgress = null
+                                                    }
+                                                    return@withContext
+                                                }
+                                                val body = response.body
+                                                if (body == null) {
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(context, "Download failed: empty response", Toast.LENGTH_LONG).show()
+                                                        downloadProgress = null
+                                                    }
+                                                    return@withContext
+                                                }
+                                                val contentLength = body.contentLength()
+                                                body.byteStream().use { input ->
+                                                    apkFile.outputStream().use { output ->
+                                                        val buffer = ByteArray(8192)
+                                                        var bytesRead = 0L
+                                                        var read: Int
+                                                        while (input.read(buffer).also { read = it } != -1) {
+                                                            output.write(buffer, 0, read)
+                                                            bytesRead += read
+                                                            if (contentLength > 0) {
+                                                                val progress = bytesRead.toFloat() / contentLength
+                                                                withContext(Dispatchers.Main) {
+                                                                    downloadProgress = progress
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (downloadProgress != null) {
+                                                // Download completed successfully — trigger install
+                                                val uri = FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    apkFile
+                                                )
+                                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(uri, "application/vnd.android.package-archive")
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(installIntent)
+                                                downloadProgress = null
+                                            }
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                                            downloadProgress = null
+                                        }
+                                    }
+                                },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isDownloading) "Downloading v${available.version}…" else "Download v${available.version}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (isDownloading) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Download update",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        val progress = downloadProgress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Text("Help keep development going", style = MaterialTheme.typography.bodySmall)
+                SupportOptions()
+                V6Highlights()
+            }
+
             // ---- Printer ----
             SettingsSection("Printer") {
                 // F78: multi-printer list with add/edit/delete
@@ -523,25 +673,11 @@ fun SettingsScreen(
                 }
             }
 
-            // ---- About ----
-            var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
-            // null = not downloading, 0f..1f = download in progress
-            var downloadProgress by remember { mutableStateOf<Float?>(null) }
             SettingsSection("About") {
-                // Version row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Version", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Check GitHub for updates daily", modifier = Modifier.weight(1f))
+                    Switch(checked = info.automatic, onCheckedChange = info::automaticChecks)
                 }
-
                 // GitHub / Release notes row
                 val releaseNotesUrl = (updateState as? UpdateCheckState.Available)?.releaseUrl
                 val githubRowUrl = if (!releaseNotesUrl.isNullOrEmpty()) releaseNotesUrl else GITHUB_URL
@@ -589,195 +725,6 @@ fun SettingsScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
-                }
-
-                // Check for Updates row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = updateState !is UpdateCheckState.Checking) {
-                            updateState = UpdateCheckState.Checking
-                            scope.launch {
-                                val result = UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
-                                updateState = result.fold(
-                                    onSuccess = { release ->
-                                        if (release != null) UpdateCheckState.Available(release.version, release.downloadUrl, release.releaseUrl)
-                                        else UpdateCheckState.UpToDate
-                                    },
-                                    onFailure = { UpdateCheckState.Error(it.message ?: "Check failed") }
-                                )
-                            }
-                        },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Check for Updates", style = MaterialTheme.typography.bodyMedium)
-                    when (val s = updateState) {
-                        is UpdateCheckState.Idle -> Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Check for updates",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                        is UpdateCheckState.Checking -> CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp
-                        )
-                        is UpdateCheckState.UpToDate -> Text(
-                            "Up to date",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                        is UpdateCheckState.Available -> Text(
-                            "v${s.version} available",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        is UpdateCheckState.Error -> Text(
-                            "Check failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-
-                // Download row (only shown when update is available)
-                if (updateState is UpdateCheckState.Available) {
-                    val available = updateState as UpdateCheckState.Available
-                    val isDownloading = downloadProgress != null
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !isDownloading) {
-                                    scope.launch {
-                                        downloadProgress = 0f
-                                        try {
-                                            val apkFile = File(context.cacheDir, "u1-slicer-update.apk")
-                                            withContext(Dispatchers.IO) {
-                                                val client = OkHttpClient.Builder()
-                                                    .connectTimeout(30, TimeUnit.SECONDS)
-                                                    .readTimeout(120, TimeUnit.SECONDS)
-                                                    .build()
-                                                val response = client.newCall(
-                                                    Request.Builder().url(available.downloadUrl).build()
-                                                ).execute()
-                                                if (!response.isSuccessful) {
-                                                    withContext(Dispatchers.Main) {
-                                                        Toast.makeText(context, "Download failed: HTTP ${response.code}", Toast.LENGTH_LONG).show()
-                                                        downloadProgress = null
-                                                    }
-                                                    return@withContext
-                                                }
-                                                val body = response.body
-                                                if (body == null) {
-                                                    withContext(Dispatchers.Main) {
-                                                        Toast.makeText(context, "Download failed: empty response", Toast.LENGTH_LONG).show()
-                                                        downloadProgress = null
-                                                    }
-                                                    return@withContext
-                                                }
-                                                val contentLength = body.contentLength()
-                                                body.byteStream().use { input ->
-                                                    apkFile.outputStream().use { output ->
-                                                        val buffer = ByteArray(8192)
-                                                        var bytesRead = 0L
-                                                        var read: Int
-                                                        while (input.read(buffer).also { read = it } != -1) {
-                                                            output.write(buffer, 0, read)
-                                                            bytesRead += read
-                                                            if (contentLength > 0) {
-                                                                val progress = bytesRead.toFloat() / contentLength
-                                                                withContext(Dispatchers.Main) {
-                                                                    downloadProgress = progress
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (downloadProgress != null) {
-                                                // Download completed successfully — trigger install
-                                                val uri = FileProvider.getUriForFile(
-                                                    context,
-                                                    "${context.packageName}.fileprovider",
-                                                    apkFile
-                                                )
-                                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(uri, "application/vnd.android.package-archive")
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                context.startActivity(installIntent)
-                                                downloadProgress = null
-                                            }
-                                        } catch (e: Exception) {
-                                            Toast.makeText(context, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
-                                            downloadProgress = null
-                                        }
-                                    }
-                                },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                if (isDownloading) "Downloading v${available.version}…" else "Download v${available.version}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            if (isDownloading) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = "Download update",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        val progress = downloadProgress
-                        if (progress != null) {
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Buy Me a Coffee card
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(BMAC_URL))
-                            )
-                        },
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFDD00)),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("\u2615", fontSize = 22.sp)
-                        Column {
-                            Text(
-                                "Buy Me a Coffee",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color.Black
-                            )
-                            Text(
-                                "buymeacoffee.com/taylormadearmy",
-                                fontSize = 10.sp,
-                                color = Color(0xFF555555)
-                            )
-                        }
-                    }
                 }
             }
         }

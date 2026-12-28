@@ -57,8 +57,8 @@ object UpdateChecker {
     }
 
     fun isNewer(remote: String, current: String): Boolean {
-        val r = remote.split(".").map { it.toIntOrNull() ?: 0 }
-        val c = current.split(".").map { it.toIntOrNull() ?: 0 }
+        val r = remote.substringBefore('-').split(".").map { it.toIntOrNull() ?: 0 }
+        val c = current.substringBefore('-').split(".").map { it.toIntOrNull() ?: 0 }
         val len = maxOf(r.size, c.size)
         for (i in 0 until len) {
             val rv = r.getOrElse(i) { 0 }
@@ -66,7 +66,7 @@ object UpdateChecker {
             if (rv > cv) return true
             if (rv < cv) return false
         }
-        return false
+        return '-' !in remote && current.substringAfter('-', "").startsWith("beta")
     }
 
     suspend fun checkForUpdate(currentVersion: String): Result<ReleaseInfo?> =

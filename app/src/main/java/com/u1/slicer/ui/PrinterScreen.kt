@@ -398,6 +398,7 @@ fun PrinterScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                    com.u1.slicer.SupportReminder(upload = true)
                 }
                 is PrinterViewModel.SendingState.Error -> Card(
                     modifier = Modifier.fillMaxWidth(),

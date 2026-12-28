@@ -97,6 +97,13 @@ def record_install(args, directory):
     save(directory / 'installer-check.json', check)
 
 
+def supported_notes(text):
+    url = 'https://buymeacoffee.com/taylormadearmy'
+    if url in text:
+        return text
+    return text.rstrip() + f'\n\n---\n\n[☕ Buy Me a Coffee]({url}) to support printer testing and new features.\n'
+
+
 def publish(args, directory):
     candidate = json.loads((directory / 'candidate.json').read_text())
     if candidate['version'] != args.version or clean_source() != candidate['sourceCommit']:
@@ -111,6 +118,11 @@ def publish(args, directory):
     notes = Path(args.notes).resolve()
     if not notes.is_file():
         raise ValueError('Release notes file missing.')
+    rendered = supported_notes(notes.read_text(encoding='utf-8'))
+    prepared_notes = directory / 'github-release-notes.md'
+    if prepared_notes.resolve() == notes:
+        raise ValueError('Use the original notes as input, not the generated release notes.')
+    prepared_notes.write_text(rendered, encoding='utf-8')
     tag = 'v' + args.version
     if run('git', 'ls-remote', '--tags', 'origin', 'refs/tags/' + tag):
         raise ValueError('Public tag already exists; never reuse a release version.')
@@ -121,7 +133,7 @@ def publish(args, directory):
     actual = run('gh', 'api', f'repos/{REPO}/commits/{tag}', '--jq', '.sha')
     verify_tag(candidate['sourceCommit'], actual)
     run('gh', 'release', 'create', tag, apk, '--repo', REPO, '--draft', '--verify-tag',
-        '--target', candidate['sourceCommit'], '--title', tag, '--notes-file', notes)
+        '--target', candidate['sourceCommit'], '--title', tag, '--notes-file', prepared_notes)
     download = directory / 'downloaded'
     run('gh', 'release', 'download', tag, '--repo', REPO, '--pattern', apk.name, '--dir', download)
     if digest(download / apk.name) != candidate['apkSha256']:

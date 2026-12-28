@@ -11,6 +11,12 @@ spec.loader.exec_module(guard)
 
 
 class ReleaseGuardTest(unittest.TestCase):
+    def test_coffee_footer_preserves_notes_and_appears_once(self):
+        notes = guard.supported_notes('## Changes\n\nNew printer support')
+        self.assertTrue(notes.startswith('## Changes\n\nNew printer support'))
+        self.assertIn('https://buymeacoffee.com/taylormadearmy', notes)
+        self.assertEqual(notes, guard.supported_notes(notes))
+
     def test_rejects_actual_wrong_public_release_tag(self):
         with self.assertRaisesRegex(ValueError, 'Release tag points'):
             guard.verify_tag('e039db89', '712d9fc4')

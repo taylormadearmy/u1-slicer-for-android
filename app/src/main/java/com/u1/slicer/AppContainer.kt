@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class AppContainer(context: Context) {
+    internal val appInfo by lazy { AppInfo(context.applicationContext) }
     private val diagnosticsStore = DiagnosticsStore(context.applicationContext)
     init {
         BambuDiagnostics.install { event, details -> diagnosticsStore.recordEvent(event, details) }

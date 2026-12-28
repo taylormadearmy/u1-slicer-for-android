@@ -505,6 +505,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             U1SlicerTheme {
+                val info = appInfo()
+                LaunchedEffect(info) { info.check() }
                 val navController = rememberNavController()
 
                 // Shared tab navigation helpers — single-top + pop to start to avoid stacking
@@ -1904,7 +1906,11 @@ fun RowScope.U1BottomNavItems(
         onClick = onNavigateJobs
     )
     NavigationBarItem(
-        icon = { Icon(Icons.Default.Settings, null) },
+        icon = {
+            if (appInfo().update is UpdateCheckState.Available) {
+                BadgedBox(badge = { Badge() }) { Icon(Icons.Default.Settings, "Update available") }
+            } else Icon(Icons.Default.Settings, null)
+        },
         label = { Text("Settings") },
         selected = selectedTab == "settings",
         onClick = onNavigateSettings
@@ -2134,27 +2140,14 @@ fun PrepareScreen(
                 title = {
                     if (modelLoaded) {
                         printerSummary()
-                    } else Column {
-                        Text("Your One Slicer", fontWeight = FontWeight.Bold)
-                        Text(
-                            "☕ Support development",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse(BMAC_URL)
-                                    )
-                                )
-                            }
-                        )
-                    }
+                    } else Text("Your One Slicer", fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
                 actions = {
+                    if (!modelLoaded) CoffeeButton(compact = true)
                     if (state is SlicerViewModel.SlicerState.ModelLoaded ||
                         state is SlicerViewModel.SlicerState.SliceComplete || state is SlicerViewModel.SlicerState.Error) {
                         IconButton(onClick = {
@@ -2212,6 +2205,7 @@ fun PrepareScreen(
                             onPickFile = onPickFile,
                             onBrowseMakerWorld = onBrowseMakerWorld
                         )
+                        V6Highlights(home = true)
                     }
                     state is SlicerViewModel.SlicerState.Loading -> {
                         val s = state as SlicerViewModel.SlicerState.Loading
@@ -2900,24 +2894,13 @@ fun PreviewScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("Your One Slicer", fontWeight = FontWeight.Bold)
-                        Text(
-                            "☕ Support development",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse(BMAC_URL)
-                                    )
-                                )
-                            }
-                        )
-                    }
+                    Text("Your One Slicer", fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 },
-                actions = { com.u1.slicer.ui.printer.PrinterBetaBadge(activePrinter) },
+                actions = {
+                    com.u1.slicer.ui.printer.PrinterBetaBadge(activePrinter)
+                    if (state is SlicerViewModel.SlicerState.Idle) CoffeeButton(compact = true)
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
@@ -3052,6 +3035,9 @@ fun PreviewScreen(
                         mixToolSpacePalette = if (sliceMixToolSpace) slotPaletteWithMixBlends else emptyList(),
                         slotCount = activeMachineProfile.extruderCount.coerceIn(1, 4),
                     )
+                    if (!sliceStale && viewModel.lastFreshSlice === s.result) {
+                        key(s.result.gcodePath) { SupportReminder() }
+                    }
                 }
                 is SlicerViewModel.SlicerState.Error -> {
                     ErrorCard(
