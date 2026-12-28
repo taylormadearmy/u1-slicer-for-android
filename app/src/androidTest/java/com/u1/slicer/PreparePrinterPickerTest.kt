@@ -11,6 +11,27 @@ import org.junit.Test
 class PreparePrinterPickerTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun betaInformationOpensWithoutSwitchingPrinter() {
+        val actions = mutableListOf<String>()
+        val bambu = Printer("b", "Garage", com.u1.slicer.data.PrinterKind.BAMBU_LAN,
+            bambu = com.u1.slicer.data.BambuConfig("192.0.2.1", "12345678", "serial",
+                com.u1.slicer.data.BambuModel.A1_MINI, 0.4f))
+        compose.setContent {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    PrinterChoices(listOf(Printer("a", "Workshop"), bambu), "a", "Offline", false,
+                        { actions.add(it) }, {}, {})
+                }
+            }
+        }
+        compose.onAllNodesWithText("Beta").assertCountEquals(1)
+        compose.onNodeWithText("Beta").performClick()
+        compose.onNodeWithText("H2D and A1 Mini", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Workshop").assertIsSelected()
+        compose.runOnIdle { assertEquals(emptyList<String>(), actions) }
+    }
+
     @Test fun summaryAndGearAreIndependentActions() {
         val actions = mutableListOf<String>()
         compose.setContent {

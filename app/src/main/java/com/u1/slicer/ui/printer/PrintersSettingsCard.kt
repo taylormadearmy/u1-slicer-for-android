@@ -172,6 +172,7 @@ fun PrintersSettingsCard(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         )
                     }
+                    PrinterBetaBadge(printer)
                     IconButton(onClick = { editing = printer }) {
                         Icon(Icons.Default.Edit, "Edit ${printer.nickname}", modifier = Modifier.size(20.dp))
                     }

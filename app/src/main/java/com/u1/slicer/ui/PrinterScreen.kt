@@ -229,6 +229,7 @@ fun PrinterScreen(
             TopAppBar(
                 title = { Text("Printer", fontWeight = FontWeight.Bold) },
                 actions = {
+                    if (!shouldShowActivePrinterSelector(printerCount)) com.u1.slicer.ui.printer.PrinterBetaBadge(activePrinter)
                     val isLightOn by viewModel.isLightOn.collectAsState()
                     if (controlVisibility.showLightControl) {
                         IconButton(onClick = { viewModel.toggleLight() }) {
@@ -956,6 +957,7 @@ private fun ActivePrinterSelector(
                                 )
                             }
                         },
+                        trailingIcon = { com.u1.slicer.ui.printer.PrinterBetaBadge(printer) },
                         leadingIcon = if (selected) {
                             { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                         } else {

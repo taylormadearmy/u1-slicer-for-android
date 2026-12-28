@@ -2098,7 +2098,7 @@ fun PrepareScreen(
         sendState !is PrinterViewModel.SendingState.Preparing && sendState !is PrinterViewModel.SendingState.Uploading
     var printerPanel by remember { mutableStateOf<PrinterPanel?>(null) }
     val printerSummary: @Composable () -> Unit = {
-        PrepareMachineSummary(machine, printerActionsEnabled,
+        PrepareMachineSummary(machine, printerActionsEnabled, printer = activePrinter,
             onChoose = { printerPanel = PrinterPanel.Choose },
             onEdit = { printerPanel = if (activePrinter == null) PrinterPanel.Add else PrinterPanel.Edit })
     }
@@ -2195,7 +2195,6 @@ fun PrepareScreen(
             ) {
                 if (!modelLoaded) {
                     printerSummary()
-                    if (activePrinter?.kind == PrinterKind.BAMBU_LAN) BambuBetaSupportNotice()
                 }
                 if (sessionResumeOffer != null && state is SlicerViewModel.SlicerState.Idle) {
                     SessionResumeBanner(
@@ -2408,9 +2407,6 @@ fun PrepareScreen(
                                 }
                             }
                         }) {
-                            if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
-                                BambuBetaSupportNotice()
-                            }
                             if (anyMixAssigned) {
                                 Row(
                                     modifier = Modifier
@@ -2921,6 +2917,7 @@ fun PreviewScreen(
                         )
                     }
                 },
+                actions = { com.u1.slicer.ui.printer.PrinterBetaBadge(activePrinter) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
@@ -2955,9 +2952,6 @@ fun PreviewScreen(
                 .padding(top = if (hasPinnedActions) 104.dp else 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
-                    BambuBetaSupportNotice()
-                }
                 when (val s = state) {
                 is SlicerViewModel.SlicerState.Slicing -> {
                     SlicingProgressCard(s.progress, s.stage, onCancel = { viewModel.cancelSlicing() })
@@ -3166,39 +3160,6 @@ fun PreviewScreen(
 // =============================================================================
 // Preview Empty State — empty build plate
 // =============================================================================
-@Composable
-private fun BambuBetaSupportNotice() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.tertiaryContainer)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Icon(
-            Icons.Default.Info,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-            modifier = Modifier.size(20.dp),
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                "Experimental Bambu support",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-            )
-            Text(
-                "End-to-end testing currently covers the H2D and A1 Mini. Check the preview and filament mapping before printing.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-            )
-        }
-    }
-}
-
 @Composable
 fun PreviewEmptyState(
     modelLoaded: Boolean = false,

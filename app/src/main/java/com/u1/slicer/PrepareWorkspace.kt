@@ -49,7 +49,7 @@ internal fun prepareMachine(
 }
 
 @Composable
-internal fun PrepareMachineSummary(machine: PrepareMachine, enabled: Boolean, onChoose: () -> Unit, onEdit: () -> Unit) {
+internal fun PrepareMachineSummary(machine: PrepareMachine, enabled: Boolean, onChoose: () -> Unit, onEdit: () -> Unit, printer: Printer? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).clickable(enabled, onClickLabel = "Choose printer", role = Role.Button, onClick = onChoose)
@@ -66,6 +66,7 @@ internal fun PrepareMachineSummary(machine: PrepareMachine, enabled: Boolean, on
             }
             Icon(Icons.Default.ArrowDropDown, null)
         }
+        com.u1.slicer.ui.printer.PrinterBetaBadge(printer)
         IconButton(enabled = enabled, onClick = onEdit) {
             Icon(Icons.Default.Settings, "Printer settings")
         }
@@ -142,6 +143,7 @@ internal fun PrinterChoices(
                 supportingContent = {
                     Text(if (selected) activeDetail else savedPrinterDetail(printer))
                 },
+                trailingContent = { com.u1.slicer.ui.printer.PrinterBetaBadge(printer) },
                 leadingContent = { RadioButton(selected, onClick = null) },
             )
         }

@@ -1,6 +1,7 @@
 package com.u1.slicer
 
 import com.u1.slicer.data.*
+import com.u1.slicer.ui.printer.hasBetaSupport
 import com.u1.slicer.ui.ObjectSelection
 import com.u1.slicer.ui.parseRotation
 import com.u1.slicer.ui.stepRotation
@@ -8,6 +9,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrepareWorkspaceTest {
+    @Test fun betaBadgeFollowsMachineIdentityInsteadOfNickname() {
+        assertFalse(Printer("a", "Garage").hasBetaSupport())
+        assertTrue(Printer("b", "Snapmaker", machineProfileId = "other").hasBetaSupport())
+        val json = requireNotNull(javaClass.getResource("/machine/generic_klipper_300.json")).readText()
+        fun generic(vendor: String) = Printer("c", "Lab", machineProfile =
+            com.u1.slicer.slice.GenericMachineProfile.fromJson(
+                org.json.JSONObject(json).put("vendor", vendor).toString()))
+        assertFalse(generic("Snapmaker").hasBetaSupport())
+        assertTrue(generic("Elegoo").hasBetaSupport())
+    }
+
     @Test fun compactU1NameKeepsTheSelectedNozzleInTheDetail() {
         val printer = Printer("1", "u1")
         val machine = prepareMachine(printer, "Snapmaker U1 (0.4 nozzle) - multiplate", 0.4f, false, true)
