@@ -2,6 +2,7 @@
 
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include <charconv>
 #include <numeric>
 #include <stdexcept>
@@ -88,14 +89,15 @@ inline void applyMainlineMix(Slic3r::DynamicPrintConfig& cfg, const std::string&
     }
 }
 
-inline bool usesVirtualMaterial(const Slic3r::Model& model, size_t slots)
+inline bool usesMaterialBeyondPalette(const Slic3r::Model& model, size_t slots, bool fold_h2c)
 {
     for (const auto* object : model.objects)
         for (const auto* volume : object->volumes) {
             if (volume->extruder_id() > int(slots)) return true;
             const auto& used = volume->mmu_segmentation_facets.get_data().used_states;
             for (size_t i = slots + 1; i < used.size(); ++i)
-                if (used[i]) return true;
+                if (used[i] && (!fold_h2c || Slic3r::TriangleSelector::h2c_channel(i) > slots))
+                    return true;
         }
     return false;
 }
@@ -122,10 +124,25 @@ inline void configureMainlineTools(Slic3r::DynamicPrintConfig& cfg, const std::s
     if (const auto* mix = cfg.option<ConfigOptionString>("mixed_filament_definitions")) {
         // Desktop projects can carry an unused library of every pairwise
         // blend. Preserve the library without inventing six temperature slots.
-        if (!mix->value.empty() && (explicitRecipe || usesVirtualMaterial(model, physical)))
+        if (!mix->value.empty() && (explicitRecipe || usesMaterialBeyondPalette(model, physical, false)))
             applyMainlineMix(cfg, mix->value, sources);
     }
     const auto n = sources.size();
+    // Print::apply normalizes invalid assignments and drops out-of-range
+    // paint. Check the completed palette first, using its exact alias rules.
+    const auto* mixed = cfg.option<ConfigOptionBools>("filament_is_mixed");
+    const bool fold_h2c = TriangleSelector::use_h2c_aliases(n, mixed && has_any_mixed_filament(mixed->values));
+    if (usesMaterialBeyondPalette(model, n, fold_h2c))
+        throw std::invalid_argument("Model or paint tool exceeds the selected filament palette");
+    const auto* support = cfg.option<ConfigOptionBool>("enable_support");
+    const auto* raft = cfg.option<ConfigOptionInt>("raft_layers");
+    if ((support && support->value) || (raft && raft->value > 0)) {
+        for (const char* key : {"support_filament", "support_interface_filament"}) {
+            const auto* tool = cfg.option<ConfigOptionInt>(key);
+            if (tool && (tool->value < 0 || size_t(tool->value) > physical))
+                throw std::invalid_argument("Support tool exceeds the selected physical filament count");
+        }
+    }
     if (n == 1 && heads == 1) return;
     const bool h2d = target == "BAMBU_H2D";
     if (!semm && !h2d && physical > heads)

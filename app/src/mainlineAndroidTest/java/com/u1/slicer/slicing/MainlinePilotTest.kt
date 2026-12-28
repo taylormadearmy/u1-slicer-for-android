@@ -2,6 +2,8 @@ package com.u1.slicer.slicing
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.u1.slicer.NativeLibrary
+import com.u1.slicer.aipaint.AiRegion
+import com.u1.slicer.aipaint.PaintedMeshWriter
 import com.u1.slicer.bambu.ProfileEmbedder
 import com.u1.slicer.machine.MachineFamily
 import com.u1.slicer.machine.MachineProfile
@@ -64,6 +66,8 @@ class MainlinePilotTest {
             lib.clearModel()
             assertTrue(lib.loadModel(file.absolutePath))
             for ((job, reason) in listOf(
+                base.copy(supportFilament = -1) to "Support tool",
+                base.copy(supportInterfaceFilament = -1) to "Support tool",
                 base.copy(supportFilament = 2) to "Support tool",
                 base.copy(supportInterfaceFilament = 2) to "Support tool",
                 base.copy(mixedFilamentDefinitions = "test-mix") to "ColorMix"
@@ -116,6 +120,56 @@ class MainlinePilotTest {
         } finally {
             lib.clearModel()
             file.delete()
+        }
+    }
+
+    @Test fun missingVolumeAndPaintSlotsFailBeforeOrcaNormalizesThem() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val lib = NativeLibrary()
+        val stl = File.createTempFile("slots", ".stl", inst.targetContext.cacheDir)
+        val painted = File.createTempFile("slots", ".3mf", inst.targetContext.cacheDir)
+        val base = SlicingIntegrationTest.DEFAULT_CONFIG.copy(extruderCount = 4)
+        val oneMix = base.copy(mixedFilamentDefinitions = "1,2,1,50")
+        fun expectMissingSlot() {
+            val result = requireNotNull(lib.slice(oneMix))
+            assertTrue(result.errorMessage, !result.success && result.errorMessage.contains("filament palette"))
+        }
+        try {
+            inst.context.assets.open("tetrahedron.stl").use { input ->
+                stl.outputStream().use { input.copyTo(it) }
+            }
+            lib.clearModel()
+            assertTrue(lib.loadModel(stl.absolutePath))
+            assertTrue(lib.nativeSetVolumeExtruder(0, 0, 6))
+            expectMissingSlot()
+            assertTrue(lib.nativeSetVolumeExtruder(0, 0, 5))
+            val valid = requireNotNull(lib.slice(oneMix))
+            assertTrue(valid.errorMessage, valid.success)
+
+            // Paint state 6 aliases channel 2 only for an unmixed four-slot palette.
+            val a = floatArrayOf(0f, 0f, 0f)
+            val b = floatArrayOf(10f, 0f, 0f)
+            val c = floatArrayOf(0f, 10f, 0f)
+            val d = floatArrayOf(0f, 0f, 10f)
+            PaintedMeshWriter.write(
+                positions = a + c + b + a + b + d + a + d + c + b + c + d,
+                regionIds = intArrayOf(0, 5, 5, 5),
+                regions = (0..3).map { AiRegion(id = it, label = "Slot $it", suggestedColour = "#888888", slot = it) },
+                outputFile = painted,
+                printerColours = listOf("#FF0000", "#00FF00", "#0000FF", "#FFFF00"),
+                mixDisplayColours = listOf("#808000", "#008080"),
+            )
+            lib.clearModel()
+            assertTrue(lib.loadModel(painted.absolutePath))
+            expectMissingSlot()
+            val aliased = requireNotNull(lib.slice(base))
+            assertTrue(aliased.errorMessage, aliased.success)
+            val tools = extrudingTools(File(aliased.gcodePath).readLines().map { it.substringBefore(';').trim() })
+            assertTrue("Expected H2C channel 2 to extrude, got $tools", 1 in tools)
+        } finally {
+            lib.clearModel()
+            stl.delete()
+            painted.delete()
         }
     }
 

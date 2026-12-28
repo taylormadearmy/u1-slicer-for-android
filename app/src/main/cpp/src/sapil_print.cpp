@@ -1133,7 +1133,8 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
 
     try {
 #ifdef ANDROID_ORCA_MAINLINE
-        if (config.extruder_count < 1 || config.support_filament > config.extruder_count ||
+        if (config.extruder_count < 1 || config.support_filament < 0 || config.support_interface_filament < 0 ||
+            config.support_filament > config.extruder_count ||
             config.support_interface_filament > config.extruder_count)
             throw std::runtime_error("Support tool exceeds the selected tool count.");
         // Raw U1 imports may carry assignments before Prepare has built
