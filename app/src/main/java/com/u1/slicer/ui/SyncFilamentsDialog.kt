@@ -1,5 +1,7 @@
 package com.u1.slicer.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -17,13 +19,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.u1.slicer.data.FilamentProfile
 import com.u1.slicer.data.ExtruderPreset
 import com.u1.slicer.data.CanonicalFilamentList
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SyncFilamentsDialog(
     canonicalList: CanonicalFilamentList,
@@ -48,10 +48,7 @@ fun SyncFilamentsDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
+    FilamentDialog(onDismiss) {
         Card(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
@@ -59,7 +56,7 @@ fun SyncFilamentsDialog(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
+            Column(modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 if (promptReason != null) {
@@ -117,7 +114,7 @@ fun SyncFilamentsDialog(
 
                 Spacer(Modifier.height(16.dp))
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("Cancel") }
                     if (hasActiveOverrides) {
                         Spacer(Modifier.width(4.dp))
@@ -126,7 +123,6 @@ fun SyncFilamentsDialog(
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                         ) { Text("Restore File Defaults") }
                     }
-                    Spacer(Modifier.weight(1f))
                     Button(onClick = { onConfirm(mapping.toList()) }) {
                         Text(confirmLabel)
                     }
@@ -136,7 +132,7 @@ fun SyncFilamentsDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SyncFilamentRow(
     fileIndex: Int,
@@ -148,7 +144,7 @@ private fun SyncFilamentRow(
     var expanded by remember { mutableStateOf(false) }
     val selectedPreset = extruderPresets.firstOrNull { it.index == selectedSlot } ?: extruderPresets.firstOrNull()
 
-    Row(
+    FilamentPickerLayout(
         modifier = Modifier
             .fillMaxWidth()
             .background(
@@ -156,29 +152,29 @@ private fun SyncFilamentRow(
                 RoundedCornerShape(8.dp)
             )
             .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        detailed = selectedPreset?.displayLabel != null,
+        source = {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(parseHexColor(fileColor))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Filament ${fileIndex + 1}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    fileColor.uppercase(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        },
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(parseHexColor(fileColor))
-                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                "Filament ${fileIndex + 1}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                fileColor.uppercase(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-
         ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
             OutlinedTextField(
                 value = "${selectedPreset?.label ?: "E1"} · ${selectedPreset?.materialType ?: "PLA"}",
@@ -195,9 +191,9 @@ private fun SyncFilamentRow(
                             )
                     )
                 },
-                modifier = Modifier.menuAnchor().width(170.dp),
+                modifier = Modifier.menuAnchor().fillMaxWidth(),
                 textStyle = MaterialTheme.typography.bodySmall,
-                singleLine = true
+                singleLine = false
             )
             ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 extruderPresets.forEach { preset ->

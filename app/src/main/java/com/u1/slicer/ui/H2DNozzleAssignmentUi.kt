@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -120,6 +121,7 @@ internal fun h2dUiColorDistance(first: String, second: String): Long {
     return dr * dr + dg * dg + db * db
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun H2DNozzleAssignmentCard(
     filamentColors: List<String>,
@@ -177,7 +179,7 @@ internal fun H2DNozzleAssignmentCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(
+                    androidx.compose.foundation.layout.FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -195,7 +197,7 @@ internal fun H2DNozzleAssignmentCard(
                                     )
                                 },
                                 label = { Text(label) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.widthIn(min = 80.dp),
                             )
                         }
                     }

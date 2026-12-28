@@ -1,5 +1,7 @@
 package com.u1.slicer.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -15,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.u1.slicer.data.ExtruderPreset
 import com.u1.slicer.data.FilamentProfile
 
@@ -156,13 +157,13 @@ fun MultiColorDialog(
 
     val mapping = remember(initialMapping) { initialMapping.toMutableStateList() }
 
-    Dialog(onDismissRequest = onDismiss) {
+    FilamentDialog(onDismiss) {
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
+            Column(modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
                 Text("Multi-Color Detected", style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
@@ -227,30 +228,30 @@ private fun ColorToExtruderRow(
     val selectedPreset = extruderPresets.firstOrNull { it.index == selectedExtruder }
         ?: extruderPresets.firstOrNull()
 
-    Row(
+    FilamentPickerLayout(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
             .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        detailed = selectedPreset?.displayLabel != null,
+        source = {
+            // Model color swatch
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(parseHexColor(modelColor))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            )
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Color ${colorIndex + 1}", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(modelColor.uppercase(), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface)
+            }
+        },
     ) {
-        // Model color swatch
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(parseHexColor(modelColor))
-                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-        )
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Color ${colorIndex + 1}", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(modelColor.uppercase(), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface)
-        }
-
         // Extruder slot picker
         ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
             OutlinedTextField(
@@ -266,9 +267,9 @@ private fun ColorToExtruderRow(
                             .background(selectedPreset?.let { parseHexColor(it.color) } ?: Color.White)
                     )
                 },
-                modifier = Modifier.menuAnchor().width(110.dp),
+                modifier = Modifier.menuAnchor().fillMaxWidth(),
                 textStyle = MaterialTheme.typography.bodySmall,
-                singleLine = true
+                singleLine = false
             )
             ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 extruderPresets.forEach { preset ->

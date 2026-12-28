@@ -1,5 +1,7 @@
 package com.u1.slicer.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -13,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -49,7 +52,7 @@ internal fun shouldShowFilamentMappingNickname(
  *   mappings across reopens (Phase 2.4 persistence is a follow-up — for
  *   now the caller passes the existing colorMapping if present).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FilamentMappingDialog(
     canonicalList: CanonicalFilamentList,
@@ -135,13 +138,7 @@ fun FilamentMappingDialog(
     }
     val validationMessage = invalidMappingMessage?.invoke(mapping.toList())
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        // Don't let Compose constrain us to the platform-default narrow
-        // dialog width — the slot picker needs the full screen width to
-        // show "E1 · PLA" without truncating.
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    FilamentDialog(onDismiss) {
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -149,7 +146,7 @@ fun FilamentMappingDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
+            Column(modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
                 Text(
                     title,
                     style = MaterialTheme.typography.titleLarge,
@@ -323,7 +320,7 @@ fun FilamentMappingDialog(
                     Spacer(Modifier.height(12.dp))
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("Cancel") }
                     Spacer(Modifier.width(8.dp))
                     Button(
@@ -338,7 +335,7 @@ fun FilamentMappingDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FilamentMappingRow(
     fileIndex: Int,
@@ -387,54 +384,51 @@ private fun FilamentMappingRow(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // File-colour swatch
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(parseHexColor(fileColor))
-                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    // B144: a physical-slot row addresses nozzle E<n>, not a file filament.
-                    if (physicalSlotSpace) "E${fileIndex + 1}" else "Filament ${fileIndex + 1}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        FilamentPickerLayout(
+            detailed = requiredNozzleSide != NozzleSide.UNKNOWN || selectedPreset?.displayLabel != null || selectedRoute != null,
+            source = {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(parseHexColor(fileColor))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                 )
-                if (requiredNozzleSide != NozzleSide.UNKNOWN) {
-                    NozzleSidePill(requiredNozzleSide)
+                Column(modifier = Modifier.weight(1f)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            // B144: a physical-slot row addresses nozzle E<n>, not a file filament.
+                            if (physicalSlotSpace) "E${fileIndex + 1}" else "Filament ${fileIndex + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (requiredNozzleSide != NozzleSide.UNKNOWN) {
+                            NozzleSidePill(requiredNozzleSide)
+                        }
+                    }
+                    Text(
+                        fileColor.uppercase(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (sourceLabel != null) {
+                        Text(
+                            sourceLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            fontSize = 10.sp,
+                        )
+                    }
                 }
-            }
-            Text(
-                fileColor.uppercase(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (sourceLabel != null) {
-                Text(
-                    sourceLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    fontSize = 10.sp,
-                )
-            }
-        }
-
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
-            modifier = Modifier.weight(2f),
+            },
         ) {
+            ExposedDropdownMenuBox(
+                expanded = expanded,
+                onExpandedChange = { expanded = it },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 OutlinedTextField(
                     value = buildString {
                         append(selectedPreset?.label ?: "E1")
@@ -458,12 +452,9 @@ private fun FilamentMappingRow(
                                 )
                         )
                     },
-                    // Share the remaining row width instead of forcing a fixed
-                    // 190dp field; the fixed width made the H2D side labels
-                    // wrap into a narrow vertical column on phone screens.
                     modifier = Modifier.menuAnchor().fillMaxWidth(),
                     textStyle = MaterialTheme.typography.bodySmall,
-                    singleLine = true
+                    singleLine = false
                 )
                 ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     extruderPresets.forEach { preset ->
@@ -505,7 +496,7 @@ private fun FilamentMappingRow(
                     }
                 }
             }
-    }
+        }
         if (mismatch) {
             // Material-mismatch chip — non-blocking advisory.
             Surface(
@@ -533,6 +524,45 @@ private fun FilamentMappingRow(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
+            }
+        }
+    }
+}
+
+// A dialog creates a separate Android window. Keep the screen's display and font
+// scaling so the row breakpoints and text measurements agree with its host.
+@Composable
+internal fun FilamentDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        CompositionLocalProvider(LocalDensity provides density, content = content)
+    }
+}
+
+// Reserve space for both the source label and the picker's two icons.
+// AMS labels and nozzle routes need a full line on phones.
+@Composable
+internal fun FilamentPickerLayout(
+    detailed: Boolean,
+    modifier: Modifier = Modifier,
+    source: @Composable RowScope.() -> Unit,
+    picker: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val sourceWidth = 42.dp + (if (detailed) 182.dp else 78.dp) * scale
+        val pickerWidth = 106.dp + (if (detailed) 170.dp else 54.dp) * scale
+        if (maxWidth >= sourceWidth + 8.dp + pickerWidth) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.width(sourceWidth), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), content = source)
+                Box(Modifier.weight(1f)) { picker() }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), content = source)
+                picker()
             }
         }
     }
@@ -617,6 +647,7 @@ internal fun autoSuggestMapping(
  *   shown instead of the file-declared `entry.materialType`, so the sheet
  *   matches the Per-Extruder slice summary (e.g. PETG, not the file's PLA).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UploadConfirmationDialog(
     canonicalList: CanonicalFilamentList,
@@ -631,10 +662,7 @@ fun UploadConfirmationDialog(
     noteText: String? = null,
     confirmLabel: String = "Upload",
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    FilamentDialog(onDismiss) {
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -642,7 +670,7 @@ fun UploadConfirmationDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
-            Column(modifier = Modifier.padding(20.dp)) {
+            Column(modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
                 Text(
                     title,
                     style = MaterialTheme.typography.titleLarge,
@@ -677,8 +705,7 @@ fun UploadConfirmationDialog(
                                     .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
@@ -723,7 +750,7 @@ fun UploadConfirmationDialog(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("Cancel") }
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = onConfirm) { Text(confirmLabel) }
