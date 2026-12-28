@@ -1,6 +1,7 @@
 gradle.beforeProject { p ->
     if (p.path != ':app') return
-    def mainline = p.providers.gradleProperty('v6Mainline').getOrElse('false').toBoolean()
+    // v6 targets mainline. The earlier Snapmaker port remains a comparison build.
+    def mainline = p.providers.gradleProperty('v6Mainline').getOrElse('true').toBoolean()
     def root = p.file(mainline ? '.cxx/v6-mainline/apk' : '.cxx/v6-test')
     p.layout.buildDirectory.set(new File(root, 'build'))
     p.pluginManager.withPlugin('com.android.application') {

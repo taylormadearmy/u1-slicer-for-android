@@ -124,9 +124,10 @@ class MainlinePilotTest {
         val lib = NativeLibrary()
         val file = File.createTempFile("materials", ".3mf", inst.targetContext.cacheDir)
         try {
-            for ((name, reason) in listOf(
-                "calib-cube-10-dual-colour-merged.3mf" to "additional tools",
-                "Articulated+Fish+(3).3mf" to "Painted projects"
+            for ((name, expected) in listOf(
+                "calib-cube-10-dual-colour-merged.3mf" to setOf(0, 1),
+                // Fish has two painted regions and a fourth-slot base.
+                "Articulated+Fish+(3).3mf" to setOf(0, 1, 3)
             )) {
                 lib.clearModel()
                 inst.context.assets.open(name).use { input ->
@@ -134,7 +135,12 @@ class MainlinePilotTest {
                 }
                 assertTrue(name, lib.loadModel(file.absolutePath))
                 val result = requireNotNull(lib.slice(SlicingIntegrationTest.DEFAULT_CONFIG))
-                assertTrue("$name: ${result.errorMessage}", !result.success && result.errorMessage.contains(reason))
+                assertTrue("$name: ${result.errorMessage}", result.success)
+                val commands = File(result.gcodePath).useLines { lines ->
+                    lines.map { it.substringBefore(';').trim() }.filter { it.isNotBlank() }.toList()
+                }
+                val tools = extrudingTools(commands)
+                assertTrue("$name expected $expected to extrude, got $tools", tools == expected)
             }
         } finally {
             lib.clearModel()

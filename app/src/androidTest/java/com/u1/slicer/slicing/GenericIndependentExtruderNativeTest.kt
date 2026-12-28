@@ -133,25 +133,25 @@ class GenericIndependentExtruderNativeTest {
 
     private fun header(gcode: String, key: String): String = gcode.lineSequence()
         .first { it.startsWith("; $key = ") }.substringAfter(" = ").trim()
+}
 
-    private fun extrudingTools(commands: List<String>): Set<Int> {
-        var activeTool = 0
-        var relative = false
-        val extrusionPositions = mutableMapOf<Int, Double>()
-        val extruded = mutableSetOf<Int>()
-        for (command in commands) {
-            Regex("^T(\\d+)$").matchEntire(command)?.let { activeTool = it.groupValues[1].toInt() }
-            if (command == "M83") relative = true
-            if (command == "M82") relative = false
-            val amount = Regex("(?:^|\\s)E(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+))").find(command)?.groupValues?.get(1)?.toDouble() ?: continue
-            if (command.startsWith("G92 ")) {
-                extrusionPositions[activeTool] = amount
-            } else if (command.startsWith("G0 ") || command.startsWith("G1 ")) {
-                val delta = if (relative) amount else amount - (extrusionPositions[activeTool] ?: 0.0)
-                if (!relative) extrusionPositions[activeTool] = amount
-                if (delta > 0 && Regex("(?:^|\\s)[XY]-?(?:\\d|\\.\\d)").containsMatchIn(command)) extruded += activeTool
-            }
+internal fun extrudingTools(commands: List<String>): Set<Int> {
+    var activeTool = 0
+    var relative = false
+    val extrusionPositions = mutableMapOf<Int, Double>()
+    val extruded = mutableSetOf<Int>()
+    for (command in commands) {
+        Regex("^T(\\d+)$").matchEntire(command)?.let { activeTool = it.groupValues[1].toInt() }
+        if (command == "M83") relative = true
+        if (command == "M82") relative = false
+        val amount = Regex("(?:^|\\s)E(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+))").find(command)?.groupValues?.get(1)?.toDouble() ?: continue
+        if (command.startsWith("G92 ")) {
+            extrusionPositions[activeTool] = amount
+        } else if (command.startsWith("G0 ") || command.startsWith("G1 ")) {
+            val delta = if (relative) amount else amount - (extrusionPositions[activeTool] ?: 0.0)
+            if (!relative) extrusionPositions[activeTool] = amount
+            if (delta > 0 && Regex("(?:^|\\s)[XY]-?(?:\\d|\\.\\d)").containsMatchIn(command)) extruded += activeTool
         }
-        return extruded
     }
+    return extruded
 }

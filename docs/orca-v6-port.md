@@ -44,7 +44,7 @@ The headless build now includes extrusion processing, the tower helper, project 
 
 ## Device build
 
-Place the stripped candidate at `app/.cxx/v6-test/jniLibs/arm64-v8a/libprusaslicer-jni.so`. Use `./gradlew --init-script scripts/v6-candidate.gradle assembleDebug`. This opt-in script disables release variants and directs output into `app/.cxx/v6-test/build`. Verify that the hash of the APK library matches the input and validate native page size before running targeted tests with the same init script. The package ID is unchanged. Restore the normal debug build on the test phone after the run.
+Place the stripped candidate at `app/.cxx/v6-test/jniLibs/arm64-v8a/libprusaslicer-jni.so`. Use `./gradlew --init-script scripts/v6-candidate.gradle -Pv6Mainline=false assembleDebug`. This opt-in script disables release variants and directs output into `app/.cxx/v6-test/build`. Verify that the hash of the APK library matches the input and validate native page size before running targeted tests with the same init script. The package ID is unchanged. Restore the normal debug build on the test phone after the run.
 
 The clean baseline from `f3c6081993` rebuilt to 22,766,392 bytes. Only bytes 736 through 755 differ from the checked-in binary. They are the GNU build ID payload, as verified with llvm-readelf. The rebuilt ID is `fd1c7d0b30e23bef80c80d78525a6c5832e6d620`. This establishes equivalent stripped code and data despite the old JNI version label.
 

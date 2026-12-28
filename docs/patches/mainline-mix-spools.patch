@@ -1,0 +1,42 @@
+diff --git a/src/libslic3r/GCode.cpp b/src/libslic3r/GCode.cpp
+index bea6b3c5..8dc12003 100644
+--- a/src/libslic3r/GCode.cpp
++++ b/src/libslic3r/GCode.cpp
+@@ -4305,12 +4305,23 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
+     }
+ 
+     {
++        // Virtual ColorMix slots have no spool. Report physical inventory
++        // in both the file preamble and the serialized Android configuration.
++        auto diameter = m_config.filament_diameter;
++        auto density = m_config.filament_density;
++        if (!m_config.mixed_filament_definitions.value.empty()) {
++            const auto &mixed = m_config.filament_is_mixed.values;
++            size_t n = mixed.size();
++            while (n > 0 && mixed[n - 1]) --n;
++            if (n && diameter.size() == mixed.size()) diameter.values.resize(n);
++            if (n && density.size() == mixed.size()) density.values.resize(n);
++        }
+         std::string filament_density_list = "; filament_density: ";
+-        (filament_density_list+=m_config.filament_density.serialize()) +='\n';
++        (filament_density_list+=density.serialize()) +='\n';
+         file.writeln(filament_density_list);
+ 
+         std::string filament_diameter_list = "; filament_diameter: ";
+-        (filament_diameter_list += m_config.filament_diameter.serialize()) += '\n';
++        (filament_diameter_list += diameter.serialize()) += '\n';
+         file.writeln(filament_diameter_list);
+ 
+         coordf_t max_height_z = -1;
+@@ -8687,6 +8698,11 @@ void GCode::append_full_config(const Print &print, std::string &str)
+         while (physical > 0 && mixed[physical - 1])
+             --physical;
+         if (physical > 0 && physical < mixed.size()) {
++            for (const char *key : {"filament_diameter", "filament_density"}) {
++                auto &values = cfg.option<ConfigOptionFloats>(key)->values;
++                if (values.size() == mixed.size())
++                    values.resize(physical);
++            }
+             for (const char *key : {"nozzle_temperature", "nozzle_temperature_initial_layer"}) {
+                 auto &temps = cfg.option<ConfigOptionInts>(key)->values;
+                 if (temps.size() == mixed.size())

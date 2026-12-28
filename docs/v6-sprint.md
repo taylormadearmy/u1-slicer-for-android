@@ -1,5 +1,11 @@
 # v6 development checkpoint
 
+## Current v6 target
+
+Use [mainline Orca 2.5.4](v6-mainline-port.md) for v6. The candidate build now defaults to this engine. Run `./gradlew --init-script scripts/v6-candidate.gradle assembleDebug` after staging the library as described in the port instructions. Ordinary builds retain the shipping binary. The earlier Snapmaker builds below are historical comparisons.
+
+The December 28 Pixel 9a run passed all 618 independent tests, all 37 batch E2E scenarios, three mock-host tests and both published upgrade paths. All 2,489 JVM tests and eight provenance tests passed. The debug APK remains installed on the dedicated phone. No physical printer was exercised.
+
 See the [follow-up Pixel tests and feature builds](v6-engine-experiments.md) for the newer local APKs, overhang and bridge experiments, infill, support advice and Smart Paint depth.
 
 Integration branch `sprint/v6-integration` starts at `95ed8c0e`. The original checkout contains unrelated in-progress Bambu TLS work, README edits and a preset validation note. Keep these out of sprint commits. Builds here include those local changes.

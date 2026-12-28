@@ -22,6 +22,8 @@
 #include "libslic3r/clipper.hpp"
 #else
 #include "mainline_mix.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+namespace sapil { extern Slic3r::PlateDataPtrs g_plate_data_list; }
 #endif
 
 // =============================================================================
@@ -1134,15 +1136,51 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
         if (config.extruder_count < 1 || config.support_filament > config.extruder_count ||
             config.support_interface_filament > config.extruder_count)
             throw std::runtime_error("Support tool exceeds the selected tool count.");
-        if (config.extruder_count == 1) {
-            // Print::apply can normalize out-of-range assignments to the first
-            // tool. Check the original model before that loses the user's intent.
-            if (model.is_mm_painted())
-                throw std::runtime_error("Painted projects require multiple configured tools.");
-            for (const auto* object : model.objects)
-                for (const auto* volume : object->volumes)
-                    if (volume->extruder_id() > 1)
-                        throw std::runtime_error("This experimental Orca build cannot slice a project using additional tools.");
+        // Raw U1 imports may carry assignments before Prepare has built
+        // an authored profile. Infer the required slots from the model and
+        // validate them against its source palette before Print::apply.
+        const auto* palette = model_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+        const auto* marker = model_config.option<Slic3r::ConfigOptionString>("snapmaker_authored_profile");
+        const bool has_authored_palette = marker && marker->value == "1";
+        size_t object_slots = 1;
+        if (config.machine_target == "SNAPMAKER_U1" && !has_authored_palette && config.extruder_count == 1) {
+            // A raw multi-plate project can contain objects on neighbouring
+            // beds. Slice a transient first-plate copy before auto-centering
+            // so those objects cannot introduce tools or paths on this bed.
+            if (&model == &getGlobalModel() && g_plate_data_list.size() > 1 && model.objects.size() > 1) {
+                std::vector<size_t> outside;
+                bool on_bed = false;
+                const double width = config.bed_size_x > 0 ? config.bed_size_x : 270;
+                const double height = config.bed_size_y > 0 ? config.bed_size_y : 270;
+                for (size_t i = 0; i < model.objects.size(); ++i) {
+                    const auto& box = model.objects[i]->bounding_box_exact();
+                    if (!box.defined) continue;
+                    if (box.max.x() < 0 || box.min.x() > width || box.max.y() < 0 || box.min.y() > height)
+                        outside.push_back(i);
+                    else if (box.min.x() >= 0 && box.max.x() <= width && box.min.y() >= 0 && box.max.y() <= height)
+                        on_bed = true;
+                }
+                if (on_bed && !outside.empty()) {
+                    Slic3r::Model plate(model);
+                    for (auto it = outside.rbegin(); it != outside.rend(); ++it) plate.delete_object(*it);
+                    return sliceModel(config, progress, requested_output_path, plate, model_config);
+                }
+            }
+            for (const auto* object : model.objects) {
+                for (const auto* volume : object->volumes) {
+                    if (!volume->is_model_part()) continue;
+                    const int id = volume->extruder_id();
+                    if (id > 0) object_slots = std::max(object_slots, size_t(id));
+                }
+            }
+            if (model.is_mm_painted()) {
+                if (!palette || palette->size() < 2)
+                    throw std::runtime_error("Painted projects require a source palette.");
+                object_slots = std::max(object_slots, palette->size());
+            }
+            if (object_slots > 1 && (!palette || object_slots > palette->size() ||
+                    object_slots > size_t(Slic3r::EnforcerBlockerType::ExtruderMax)))
+                throw std::runtime_error("The project uses additional tools outside the selected palette.");
         }
 #endif
         diagnostics_clear_trace_buffer();
@@ -1623,6 +1661,13 @@ SliceResult SlicerEngine::sliceModel(const SliceConfig& config, ProgressCallback
             diagnostics_record_native_event("bambu_config_provenance", provenance.str());
         }
 
+#ifdef ANDROID_ORCA_MAINLINE
+        if (object_slots > 1 && palette && !has_authored_palette) {
+            auto colors = palette->values;
+            colors.resize(object_slots);
+            dpc.set_key_value("filament_colour", new Slic3r::ConfigOptionStrings(std::move(colors)));
+        }
+#endif
         // Step 3: B48 — if the embedded profile set filament_colour to more entries
         // than config.extruder_count (SEMM models with virtual extruder count > physical),
         // pad all per-extruder arrays and flush_volumes_matrix to match.  Without this,

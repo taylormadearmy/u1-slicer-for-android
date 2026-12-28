@@ -127,7 +127,8 @@ inline void configureMainlineTools(Slic3r::DynamicPrintConfig& cfg, const std::s
     }
     const auto n = sources.size();
     if (n == 1 && heads == 1) return;
-    if (!semm && physical > heads)
+    const bool h2d = target == "BAMBU_H2D";
+    if (!semm && !h2d && physical > heads)
         throw std::invalid_argument("An explicit filament-to-nozzle assignment is required for this project");
     if (u1 && !semm)
         cfg.set_key_value("wipe_tower_type", new ConfigOptionEnum<WipeTowerType>(WipeTowerType::Type2));
@@ -136,14 +137,18 @@ inline void configureMainlineTools(Slic3r::DynamicPrintConfig& cfg, const std::s
     // mainline resolves every tool's temperature through the first column.
     std::vector<int> columns(n), mapping(n);
     std::iota(columns.begin(), columns.end(), 1);
-    for (size_t i = 0; i < n; ++i)
-        mapping[i] = semm ? 1 : int(sources[i]) + 1;
+    for (size_t i = 0; i < n; ++i) {
+        // Match BambuH2DGcodeTransformer's preferred alternating map,
+        // starting on master nozzle 2. Packaging checks actual XY reach
+        // and applies the user's final assignments to the generated paths.
+        mapping[i] = semm ? 1 : h2d ? 2 - int(sources[i] % 2) : int(sources[i]) + 1;
+    }
     // Bambu projects may carry standard and high-flow columns for a subset
     // of their filaments. Use the project's IDs before replacing them with
     // the Android one-column-per-slot layout. Leave explicit overrides alone.
     const auto* ids = project.option<ConfigOptionInts>("filament_self_index");
     const auto* variants = project.option<ConfigOptionStrings>("filament_extruder_variant");
-    if (u1 && ids && variants && ids->size() > physical && ids->size() == variants->size()) {
+    if ((u1 || h2d) && ids && variants && ids->size() > physical && ids->size() == variants->size()) {
         std::vector<size_t> standard(physical, ids->size());
         for (size_t i = 0; i < ids->size(); ++i) {
             const int id = ids->values[i];
@@ -167,6 +172,16 @@ inline void configureMainlineTools(Slic3r::DynamicPrintConfig& cfg, const std::s
     }
     for (const char* key : {"nozzle_temperature", "nozzle_temperature_initial_layer"}) {
         auto& temps = cfg.option<ConfigOptionInts>(key)->values;
+        // Retargeted H2D projects may omit the source variant names. A
+        // standard/high-flow pair is unambiguous only when both agree.
+        if (h2d && temps.size() == 2 * physical) {
+            for (size_t i = 0; i < physical; ++i) {
+                if (temps[2 * i] != temps[2 * i + 1])
+                    throw std::invalid_argument("Ambiguous H2D temperature variants");
+                temps[i] = temps[2 * i];
+            }
+            temps.resize(physical);
+        }
         // A project authored for a wider target can be sliced with fewer
         // tools. Only discard unaddressable trailing columns on flat tables.
         if (temps.size() > physical && ((u1 && (!ids || ids->size() <= 1)) ||
