@@ -2,6 +2,26 @@ package com.u1.slicer.data
 
 import com.u1.slicer.nozzleTempDefaultForMaterial
 
+/** Prepare copies material, nozzle temperatures and the optional flow limit, never a mutable slot binding. */
+data class FilamentNozzleChoice(
+    val name: String,
+    val material: String,
+    val temperature: Int,
+    val firstLayerTemperature: Int,
+    val maxVolumetricSpeed: Float? = null,
+    val flowRatio: Float? = null,
+) {
+    constructor(profile: FilamentProfile) : this(
+        profile.name, profile.material, profile.nozzleTemp, profile.nozzleTempInitialLayer ?: profile.nozzleTemp,
+        profile.maxVolumetricSpeed?.takeIf { it.isFinite() && it > 0f },
+        profile.flowRatio?.takeIf { it.isFinite() && it > 0f && it <= 2f },
+    )
+
+    fun usableOn(maxNozzleTemperatureC: Int): Boolean =
+        material.isNotBlank() && material.none { it.isISOControl() || it == ';' } &&
+            temperature in 1..maxNozzleTemperatureC && firstLayerTemperature in 1..maxNozzleTemperatureC
+}
+
 /**
  * Phase 2.7 - pure resolver for the per-canonical-filament `filament_type`
  * and `nozzle_temperature` arrays sent to the slicer.
@@ -26,7 +46,8 @@ import com.u1.slicer.nozzleTempDefaultForMaterial
  * file-material authority is gated on the discriminator above. This keeps
  * B99/B125 (support filament) and B118 (single-colour slot preset) intact.
  *
- * Nozzle-temperature resolution: when the user has overridden the material,
+ * Nozzle-temperature resolution: an explicitly chosen library entry supplies
+ * its saved temperature. When the user has overridden only the material,
  * the temp comes purely from the resolved material via
  * [nozzleTempDefaultForMaterial] - do NOT consult the slot's linked filament
  * profile, because that profile is tuned for whatever was previously loaded
@@ -57,6 +78,8 @@ internal fun resolvePerFilamentTypeAndTemp(
     colorMapping: List<Int>?,
     presets: List<ExtruderPreset>,
     filamentLibrary: List<FilamentProfile>,
+    nozzleChoices: Map<Int, FilamentNozzleChoice> = emptyMap(),
+    firstLayer: Boolean = false,
 ): Pair<List<String>, List<Int>> {
     val types = ArrayList<String>(canonical.size)
     val temps = ArrayList<Int>(canonical.size)
@@ -110,9 +133,14 @@ internal fun resolvePerFilamentTypeAndTemp(
             slotPreset?.materialType == material
         val profileTemp = if (profileTempApplies) {
             slotPreset?.filamentProfileId
-                ?.let { id -> filamentLibrary.firstOrNull { it.id == id }?.nozzleTemp }
+                ?.let { id -> filamentLibrary.firstOrNull { it.id == id } }
+                ?.let { if (firstLayer && material.equals("PC", true)) it.nozzleTempInitialLayer ?: it.nozzleTemp else it.nozzleTemp }
         } else null
-        temps.add(profileTemp ?: nozzleTempDefaultForMaterial(material))
+        val choice = nozzleChoices[i]?.takeIf { it.material == overrideMaterial }
+        val selectedTemp = if (firstLayer) choice?.firstLayerTemperature else choice?.temperature
+        val fallback = if (firstLayer && material.equals("PC", true))
+            com.u1.slicer.defaultPcNozzle.firstLayerTemperature else nozzleTempDefaultForMaterial(material)
+        temps.add(selectedTemp ?: profileTemp ?: fallback)
     }
     return types to temps
 }

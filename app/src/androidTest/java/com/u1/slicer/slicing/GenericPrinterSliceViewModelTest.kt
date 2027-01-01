@@ -63,6 +63,8 @@ class GenericPrinterSliceViewModelTest {
             assertTrue(gcode.contains("; nozzle_temperature = 245"))
             assertTrue(gcode.contains("; nozzle_temperature_initial_layer = 250"))
             assertTrue(gcode.contains("; filament_type = PETG"))
+            assertTrue(gcode.contains("; filament_max_volumetric_speed = 12"))
+            assertTrue(gcode.contains("; filament_flow_ratio = 1"))
         } finally {
             viewModel.clearModel()
             model.delete()

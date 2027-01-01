@@ -40,7 +40,29 @@ class BambuNozzleWorkflowTest {
 
     @Test fun incompatibleImportedProcessShowsNozzleError() = runBlocking { verify(BambuModel.P1S, 0.2f, true, incompatibleProcess = true) }
 
-    private suspend fun verify(model: BambuModel, diameter: Float, embedded: Boolean, incompatibleProcess: Boolean = false) {
+    @Test fun a1MiniSavedPetgStl() = runBlocking { verify(BambuModel.A1_MINI, 0.4f, false, savedPetg = true) }
+    @Test fun a1MiniSavedPetgImported3mf() = runBlocking { verify(BambuModel.A1_MINI, 0.4f, true, savedPetg = true) }
+
+    @Test fun h2dBlackPetgLeftStl() = runBlocking {
+        verify(BambuModel.H2D, 0.4f, false, blackMaterial = "PETG" to 235)
+    }
+    @Test fun h2dBlackPetgLeftImported3mf() = runBlocking {
+        verify(BambuModel.H2D, 0.4f, true, blackMaterial = "PETG" to 235)
+    }
+    @Test fun h2dBlackPcLeftStl() = runBlocking {
+        verify(BambuModel.H2D, 0.4f, false, blackMaterial = "PC" to 280)
+    }
+    @Test fun h2dBlackPcLeftImported3mf() = runBlocking {
+        verify(BambuModel.H2D, 0.4f, true, blackMaterial = "PC" to 280)
+    }
+    @Test fun h2dBlackAbsLeftStl() = runBlocking { verify(BambuModel.H2D, 0.4f, false, blackMaterial = "ABS" to 270) }
+    @Test fun h2dBlackTpuLeftStl() = runBlocking { verify(BambuModel.H2D, 0.4f, false, blackMaterial = "TPU" to 225) }
+    @Test fun h2dBlackPaLeftStl() = runBlocking { verify(BambuModel.H2D, 0.4f, false, blackMaterial = "PA" to 260) }
+
+    private suspend fun verify(
+        model: BambuModel, diameter: Float, embedded: Boolean,
+        incompatibleProcess: Boolean = false, savedPetg: Boolean = false, blackMaterial: Pair<String, Int>? = null,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as U1SlicerApplication
         val c = app.container
@@ -64,7 +86,12 @@ class BambuNozzleWorkflowTest {
             c.printersRepository.replace(PrintersConfig(listOf(printer), printer.id))
             assertEquals(diameter, c.printersRepository.config.first { it?.printers?.firstOrNull()?.bambu?.nozzleDiameter == diameter }!!.printers.first().bambu!!.nozzleDiameter)
             val viewModel = SlicerViewModel(app).also { vm = it; store.put("slicer", it) }
-            withTimeout(15000) { viewModel.effectiveSliceTarget.first { it == if (model == BambuModel.H2D) SlicerTarget.BambuH2D else SlicerTarget.BambuP1S } }
+            val target = when (model) {
+                BambuModel.H2D -> SlicerTarget.BambuH2D
+                BambuModel.A1_MINI -> SlicerTarget.BambuA1Mini
+                else -> SlicerTarget.BambuP1S
+            }
+            withTimeout(15000) { viewModel.effectiveSliceTarget.first { it == target } }
             if (embedded) writeTetrahedronThreeMf(file, if (incompatibleProcess) 0.4f else diameter) else instrumentation.context.assets.open("tetrahedron.stl").use { input -> file.outputStream().use(input::copyTo) }
             viewModel.loadModelFromFile(file)
             val loaded = withTimeout(60000) { viewModel.state.first { it is SlicerViewModel.SlicerState.ModelLoaded || it is SlicerViewModel.SlicerState.Error } }
@@ -81,6 +108,23 @@ class BambuNozzleWorkflowTest {
             }
             assertTrue("Load: $loaded", loaded is SlicerViewModel.SlicerState.ModelLoaded)
             withTimeout(15000) { viewModel.prepareConfig.first { it.getOrNull()?.nozzleDiameter == diameter } }
+            if (savedPetg) {
+                val saved = FilamentProfile(
+                    id = 44, name = "PETG workflow", material = "PETG", nozzleTemp = 250,
+                    nozzleTempInitialLayer = 255, maxVolumetricSpeed = 8.5f, flowRatio = 0.97f, bedTemp = 70, retractLength = 0.8f, retractSpeed = 45f,
+                )
+                viewModel.setDisplayedFilamentNozzleChoice(0, saved)
+                viewModel.setDisplayedFilamentColorOverride(0, "#88AAFF")
+                assertEquals(250, viewModel.filamentOverrides.value[0]?.nozzleChoice?.temperature)
+                viewModel.setDisplayedFilamentMaterialOverride(0, "PLA")
+                assertNull(viewModel.filamentOverrides.value[0]?.nozzleChoice)
+                viewModel.setDisplayedFilamentNozzleChoice(0, saved)
+            }
+            if (blackMaterial != null) {
+                viewModel.setDisplayedFilamentMaterialOverride(0, blackMaterial.first)
+                viewModel.setDisplayedFilamentColorOverride(0, "#000000")
+                viewModel.setH2DFilamentNozzleAssignments(listOf(1))
+            }
             viewModel.startSlicing()
             val done = withTimeout(180000) { viewModel.state.first { it is SlicerViewModel.SlicerState.SliceComplete || it is SlicerViewModel.SlicerState.Error } }
             assertTrue("Slice: $done", done is SlicerViewModel.SlicerState.SliceComplete)
@@ -108,6 +152,66 @@ class BambuNozzleWorkflowTest {
                 val metadata = zip.getInputStream(zip.getEntry("Metadata/slice_info.config")).reader().readText()
                 assertTrue(metadata.contains("nozzle_diameter=\"$diameter\""))
                 val gcode = zip.getInputStream(zip.getEntry("Metadata/plate_1.gcode")).reader().readText()
+                if (blackMaterial != null) {
+                    val (material, temp) = blackMaterial
+                    assertEquals(material, config.getJSONArray("filament_type").getString(0))
+                    assertEquals(material, artifact.materialsBySource[0])
+                    assertEquals("#000000", config.getJSONArray("filament_colour").getString(0))
+                    assertEquals(1, artifact.filamentNozzleMap.first())
+                    val initial = if (material == "PC") 270 else temp
+                    assertTrue(gcode.contains("; nozzle_temperature_initial_layer = $initial"))
+                    val heat = gcode.lineSequence().filter { it.startsWith("M104 ") || it.startsWith("M109 ") }.toList()
+                    assertTrue("Missing $material startup temperature: $heat", heat.any { it.startsWith("M104 S$initial") })
+                    val ready = heat.indexOfFirst { it.substringBefore(';').trim() == "M109 S$initial" }
+                    assertTrue("Missing $material wait before printing: $heat", ready >= 0)
+                    if (initial != temp) {
+                        assertTrue("Missing $material transition after warmup: $heat",
+                            heat.drop(ready + 1).any { it.substringBefore(';').trim() == "M104 S$temp" })
+                    }
+                    assertFalse("Unexpected PLA temperature: $heat", heat.any { it.contains(" S220") })
+                    assertTrue(gcode.contains("; nozzle_temperature = $temp"))
+                    val preview = requireNotNull(com.u1.slicer.resolvePreviewBambuProject(artifact, null))
+                    val source = preview.mappingFilaments(
+                        requireNotNull(viewModel.getCanonicalFilamentList()), viewModel.filamentOverrides.value,
+                    )
+                    val pla = com.u1.slicer.data.defaultExtruderPresets().first()
+                        .copy(index = 0, color = "#000000", materialType = "PLA", displayLabel = "AMS 1 / 1")
+                    val match = pla.copy(index = 9, materialType = material, displayLabel = "AMS 3 / 2")
+                    val left = com.u1.slicer.network.NozzleSide.LEFT
+                    assertEquals(listOf(9), com.u1.slicer.ui.autoSuggestSideAwareMapping(
+                        source, listOf(pla, match), listOf(left),
+                        listOf(0, 9).associateWith { com.u1.slicer.ui.BambuSlotNozzleRoute(left) },
+                    ))
+                }
+                if (model == BambuModel.H2D && !embedded) {
+                    val (speed, ratio) = when (blackMaterial?.first) {
+                        "PETG" -> 12.0 to 0.95
+                        "PC" -> 16.0 to 0.94
+                        "ABS" -> 16.0 to 0.95
+                        "TPU" -> 3.2 to 1.0
+                        "PA" -> 8.0 to 1.0
+                        else -> (if (diameter == 0.2f) 1.6 else 12.0) to 0.98
+                    }
+                    for ((key, expected) in mapOf("filament_max_volumetric_speed" to speed, "filament_flow_ratio" to ratio)) {
+                        assertEquals(key, expected, config.getJSONArray(key).getDouble(0), 0.001)
+                        val header = gcode.lineSequence().first { it.startsWith("; $key = ") }
+                        assertEquals(header, expected, header.substringAfter(" = ").substringBefore(',').toDouble(), 0.001)
+                    }
+                }
+                if (model == BambuModel.H2D && diameter == 0.4f && !embedded && blackMaterial == null) {
+                    assertTrue(gcode.contains("; filament_max_volumetric_speed = 12"))
+                    assertEquals(12.0, config.getJSONArray("filament_max_volumetric_speed").getDouble(0), 0.001)
+                }
+                if (savedPetg) {
+                    assertTrue(gcode.contains("; filament_flow_ratio = 0.97"))
+                    assertTrue(gcode.contains("; filament_max_volumetric_speed = 8.5"))
+                    assertEquals(8.5, config.getJSONArray("filament_max_volumetric_speed").getDouble(0), 0.001)
+                    assertEquals("PETG", config.getJSONArray("filament_type").getString(0))
+                    assertTrue(gcode.contains("; nozzle_temperature = 250"))
+                    assertTrue(gcode.contains("; nozzle_temperature_initial_layer = 255"))
+                    assertTrue("Missing regular heat command", gcode.lineSequence().any { it.startsWith("M109 S250") })
+                    assertTrue("Missing first-layer heat command", gcode.lineSequence().any { it.startsWith("M104 S255") })
+                }
                 val expectedNozzles = if (model == BambuModel.H2D) "$diameter,$diameter" else "$diameter"
                 assertTrue(gcode.contains("; nozzle_diameter = $expectedNozzles"))
                 val heights = Regex("(?m)^; ?(?:LAYER_HEIGHT|HEIGHT): ?([0-9.]+)").findAll(gcode).map { it.groupValues[1].toFloat() }.toList()

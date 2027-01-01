@@ -44,7 +44,12 @@ internal fun prepareMachine(
         else -> (bambu?.nozzleDiameter ?: nozzle).toString()
     }
     val status = if (printer != null && connected) "Connected" else "Offline"
-    return PrepareMachine(listOfNotNull(nickname, model).distinct().joinToString(" · "),
+    val title = when {
+        nickname == null -> model
+        nickname.equals(model, ignoreCase = true) || nickname.endsWith(" $model", ignoreCase = true) -> nickname
+        else -> "$nickname · $model"
+    }
+    return PrepareMachine(title,
         "$status · $diameter mm", true)
 }
 

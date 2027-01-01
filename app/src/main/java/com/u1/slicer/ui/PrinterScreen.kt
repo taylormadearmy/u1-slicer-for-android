@@ -39,6 +39,8 @@ import com.u1.slicer.data.FilamentLibraryEntry
 import com.u1.slicer.data.FilamentProfile
 import com.u1.slicer.data.LibraryState
 import com.u1.slicer.data.Printer
+import com.u1.slicer.data.HostType
+import com.u1.slicer.network.withMoonrakerAuth
 import com.u1.slicer.printer.CameraState
 import com.u1.slicer.printer.PrinterViewModel
 import com.u1.slicer.printer.WebcamSource
@@ -138,13 +140,15 @@ fun PrinterScreen(
     var candidateIndex by remember { mutableStateOf(0) }
     var cameraError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(selectedWebcam?.uid, selectedWebcam?.snapshotUrls) {
+    val moonraker = activePrinter?.takeIf { it.hostType == HostType.MOONRAKER }
+    LaunchedEffect(selectedWebcam?.uid, selectedWebcam?.snapshotUrls, moonraker?.moonrakerUrl, moonraker?.apiKey) {
         candidateIndex = 0
         cameraFrame = null
         cameraError = null
         val webcamCandidates = selectedWebcam?.snapshotUrls.orEmpty()
         if (webcamCandidates.isEmpty()) return@LaunchedEffect
         val http = OkHttpClient.Builder()
+            .withMoonrakerAuth(moonraker?.moonrakerUrl.orEmpty(), moonraker?.apiKey)
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(3, TimeUnit.SECONDS)
             .build()
@@ -552,7 +556,6 @@ fun PrinterScreen(
                 }
             }
 
-            // ── Remote Screen (paxx12 extended firmware) ─────────────────────
             if (status.isConnected && capabilities.supportsRemoteScreen && remoteScreenAvailable) {
                 val screenUrl = viewModel.remoteScreenUrl()
                 if (screenUrl != null) {
@@ -689,10 +692,29 @@ fun PrinterScreen(
                                 }
                             }
                             com.u1.slicer.ui.printer.PrintCompletionRow(status)
+                            if (moonraker != null) {
+                                com.u1.slicer.ui.printer.LivePrintButton(moonraker, status, bedSizeXmm, bedSizeYmm)
+                            }
                         }
                     }
                 }
 
+            }
+
+            // Read-only tools fetch data only when opened.
+            // A missed status poll must not dispose an active recording transfer.
+            if (moonraker != null && moonraker.moonrakerUrl.isNotBlank()) {
+                key(moonraker.id, moonraker.moonrakerUrl, moonraker.apiKey) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.u1.slicer.ui.printer.BedMeshButton(moonraker, Modifier.widthIn(min = 104.dp))
+                        com.u1.slicer.ui.printer.TimelapseButton(moonraker, Modifier.widthIn(min = 104.dp))
+                        com.u1.slicer.ui.printer.PrintHistoryButton(moonraker, Modifier.widthIn(min = 104.dp))
+                    }
+                }
+            }
+
+            if (status.isConnected) {
                 // ── Temperatures ────────────────────────────────────────────
                 if (controlVisibility.showHeaterControl) Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -761,6 +783,8 @@ fun PrinterScreen(
                         }
                     }
                 }
+
+                com.u1.slicer.ui.printer.ToolheadMaintenanceCard(activePrinter, status)
 
                 // ── F82: Custom G-code (idle only) ─────────────────────────
                 // Tighter gate than "!isPrinting && !isPaused": `isIdle` excludes

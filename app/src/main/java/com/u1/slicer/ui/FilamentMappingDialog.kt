@@ -225,7 +225,9 @@ fun FilamentMappingDialog(
                             filamentMaterial = entry.materialType,
                             overrideMaterial = filamentMaterialOverrides[displayFileIndex],
                             sliceTimeSlotMaterial = sliceTimeSlotMaterial,
-                            sourceLabel = sourceShortLabel(entry.source),
+                            sourceLabel = if (slotNozzleRoutes.isNotEmpty() || requiredNozzleSides.isNotEmpty())
+                                sliceTimeSlotMaterial?.takeIf { it.isNotBlank() } ?: sourceShortLabel(entry.source)
+                            else sourceShortLabel(entry.source),
                             extruderPresets = extruderPresets,
                             selectedSlot = mapping.getOrElse(idx) { 0 },
                             requiredNozzleSide = requiredNozzleSides.getOrElse(idx) { NozzleSide.UNKNOWN },
@@ -627,7 +629,10 @@ private fun sourceShortLabel(source: FilamentSource): String? = when (source) {
 internal fun autoSuggestMapping(
     canonicalList: CanonicalFilamentList,
     extruderPresets: List<ExtruderPreset>,
-): List<Int> = canonicalList.filaments.map { entry ->
+): List<Int> = if (extruderPresets.any { it.displayLabel != null }) {
+    // Loaded AMS spools in Prepare have no nozzle constraint until send time.
+    autoSuggestSideAwareMapping(canonicalList, extruderPresets, emptyList(), emptyMap())
+} else canonicalList.filaments.map { entry ->
     findClosestExtruder(entry.color, extruderPresets)?.index ?: 0
 }
 

@@ -328,8 +328,11 @@ class PrinterViewModel(application: Application) : AndroidViewModel(application)
                 ),
                 extruderPresets = emptyList(),
             ).also { printersRepo.add(it) }
-            printerRepo.prepareForActivePrinterSwitch()
-            printersRepo.setActive(target.id)
+            // Re-selecting the active ID produces no config emission to restore a detached transport.
+            if (current?.activeId != target.id) {
+                printerRepo.prepareForActivePrinterSwitch()
+                printersRepo.setActive(target.id)
+            }
             Log.i("PrinterViewModel", "Bambu E2E target active: ${model.name}")
         }
     }
@@ -349,8 +352,10 @@ class PrinterViewModel(application: Application) : AndroidViewModel(application)
                 bambu = null,
                 extruderPresets = defaultExtruderPresets(),
             ).also { printersRepo.add(it) }
-            printerRepo.prepareForActivePrinterSwitch()
-            printersRepo.setActive(target.id)
+            if (current?.activeId != target.id) {
+                printerRepo.prepareForActivePrinterSwitch()
+                printersRepo.setActive(target.id)
+            }
             Log.i("PrinterViewModel", "U1 E2E target active")
         }
     }

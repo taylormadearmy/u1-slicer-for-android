@@ -5,11 +5,22 @@ import com.u1.slicer.buildProfileOverridesImpl
 import com.u1.slicer.data.OverrideValue
 import com.u1.slicer.data.SliceConfig
 import com.u1.slicer.data.SlicingOverrides
+import com.u1.slicer.slice.SlicerTarget
 import com.u1.slicer.util.toFloatLenient
 import org.junit.Assert.*
 import org.junit.Test
 
 class OverrideClarityTest {
+    @Test fun u1FirstLayerInfillTargetFollowsTheEditedSpeedOnlyForU1() {
+        val u1 = SlicerTarget.SnapmakerU1
+        assertEquals("105", u1FirstLayerInfillTarget(u1, SliceConfig().firstLayerSpeed))
+        assertEquals("43.05", u1FirstLayerInfillTarget(u1, 20.5f))
+        for (speed in listOf(null, 0f, -1f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertNull(u1FirstLayerInfillTarget(u1, speed))
+        }
+        SlicerTarget.values().filter { it != u1 }.forEach { assertNull(u1FirstLayerInfillTarget(it, 50f)) }
+    }
+
     @Test fun settingsKeepFractionalSpeedsAndRetractionWithoutRounding() {
         for (value in listOf(0f, 0.025f, 0.82f, 20.5f, 123.456f, 0.00001f)) {
             val text = settingsNumber(value)

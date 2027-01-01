@@ -28,6 +28,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -868,14 +873,9 @@ class MainActivity : ComponentActivity() {
                     val printerCount by printerViewModel.printerCount.collectAsState()
                     val printerFilamentSlots by printerViewModel.printerFilamentSlots.collectAsState()
                     val livePrinterStatus by printerViewModel.status.collectAsState()
-                    val canonical = remember(canonicalState, overrides) {
+                    val canonical = remember(canonicalState, overrides, pending.project) {
                         (canonicalState as? CanonicalLookup.Present)?.let { p ->
-                            com.u1.slicer.data.applyOverridesToCanonical(
-                                p.list,
-                                overrides.mapValues { (_, ov) ->
-                                    ov.color to ov.materialType
-                                },
-                            )
+                            pending.project.mappingFilaments(p.list, overrides)
                         }
                     }
                     val plateNarrowed = remember(canonical, threeMfInfo, pending.project.selectedPlateId, pending.project.sourceFilamentIndices) {
@@ -938,7 +938,9 @@ class MainActivity : ComponentActivity() {
                                             canonicalList = narrowedList,
                                             plateFileIndices = plateFileIndices,
                                             modelName = pending.project.displayName,
-                                            slicedMaterials = viewModel.sliceTimeMaterials(canonical, null),
+                                            slicedMaterials = viewModel.sliceTimeMaterials(canonical, null).mapIndexed { index, fallback ->
+                                                pending.project.materialsBySource[index] ?: fallback
+                                            },
                                             requiredNozzleSides = requiredNozzleSides,
                                             onConfirm = confirm@{
                                                 if (!confirmReview(review)) return@confirm
@@ -964,6 +966,7 @@ class MainActivity : ComponentActivity() {
                                         com.u1.slicer.ui.FilamentMappingDialog(
                                             canonicalList = narrowedList,
                                             extruderPresets = bambuSlotPresets,
+                                            sliceTimeMaterials = canonical.filaments.map { it.materialType.orEmpty() },
                                             plateFileIndices = plateFileIndices,
                                             requiredNozzleSides = requiredNozzleSides,
                                             slotNozzleRoutes = bambuSlotNozzleRoutes,
@@ -1611,7 +1614,20 @@ internal data class PreviewBambuProject(
     val filamentNozzleMap: List<Int> = emptyList(),
     val target: SlicerTarget? = null,
     val requiresFilamentTrackSwitch: Boolean = false,
+    val materialsBySource: Map<Int, String> = emptyMap(),
 ) {
+    fun mappingFilaments(
+        source: com.u1.slicer.data.CanonicalFilamentList,
+        overrides: Map<Int, SlicerViewModel.FilamentOverride>,
+    ): com.u1.slicer.data.CanonicalFilamentList {
+        val list = com.u1.slicer.data.applyOverridesToCanonical(
+            source, overrides.mapValues { (_, edit) -> edit.color to edit.materialType },
+        )
+        return list.copy(filaments = list.filaments.mapIndexed { index, entry ->
+            materialsBySource[index]?.let { entry.copy(materialType = it) } ?: entry
+        })
+    }
+
     enum class Source {
         GeneratedSliceArtifact,
         EmbeddedGcodeProject,
@@ -1643,6 +1659,7 @@ internal fun resolvePreviewBambuProject(
         selectedPlateId = latestSliceArtifact.plateId,
         source = PreviewBambuProject.Source.GeneratedSliceArtifact,
         sourceFilamentIndices = latestSliceArtifact.sourceFilamentIndices,
+        materialsBySource = latestSliceArtifact.materialsBySource,
         filamentNozzleMap = latestSliceArtifact.filamentNozzleMap,
         target = latestSliceArtifact.target,
     )
@@ -2521,6 +2538,7 @@ fun PrepareScreen(
                             }
                             PrintSetupSection(
                                 detectedColors = threeMfInfo?.detectedColors ?: emptyList(),
+                                displayFileIndices = displayFileIndices,
                                 colorMapping = colorMapping,
                                 canonicalColourRemaps = canonicalColourRemaps,
                                 availableMixes = if (mixesAvailable) {
@@ -2550,6 +2568,8 @@ fun PrepareScreen(
                                 onMaterialOverride = { idx, material ->
                                     viewModel.setDisplayedFilamentMaterialOverride(idx, material)
                                 },
+                                onNozzleChoice = viewModel::setDisplayedFilamentNozzleChoice,
+                                maxNozzleTemperatureC = activeMachineProfile.maxNozzleTemperatureC,
                                 onColorOverride = { idx, color ->
                                     viewModel.setDisplayedFilamentColorOverride(idx, color)
                                 },
@@ -2595,8 +2615,8 @@ fun PrepareScreen(
                                             ?: "PLA"
                                     }
                                 com.u1.slicer.ui.H2DNozzleAssignmentCard(
-                                    filamentColors = h2dColors,
-                                    filamentMaterials = h2dMaterials,
+                                    filamentColors = h2dColors.mapIndexed { i, color -> filamentOverrides[i]?.color ?: color },
+                                    filamentMaterials = h2dMaterials.mapIndexed { i, type -> filamentOverrides[i]?.materialType ?: type },
                                     assignments = h2dNozzleAssignments,
                                     onAssignmentsChange = viewModel::setH2DFilamentNozzleAssignments,
                                 )
@@ -2922,6 +2942,10 @@ fun PreviewScreen(
     ) { padding ->
         val scrollState = rememberScrollState()
         val hasPinnedActions = state is SlicerViewModel.SlicerState.SliceComplete || isBambuEmbeddedGcodePreview
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        var actionHeight by remember { mutableIntStateOf(0) }
+        val actionModifier = Modifier.onSizeChanged { actionHeight = it.height }
+            .padding(horizontal = 16.dp, vertical = 12.dp)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2932,7 +2956,7 @@ fun PreviewScreen(
                     .fillMaxSize()
                     .verticalScroll(scrollState)
                     .padding(horizontal = 16.dp)
-                .padding(top = if (hasPinnedActions) 104.dp else 16.dp, bottom = 16.dp),
+                .padding(top = if (hasPinnedActions) with(density) { actionHeight.toDp() } else 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 when (val s = state) {
@@ -2947,6 +2971,11 @@ fun PreviewScreen(
                     )
                 }
                 is SlicerViewModel.SlicerState.SliceComplete -> {
+                    if (profileError == null) {
+                        com.u1.slicer.ui.KlipperCompatibilityNotice(
+                            effectiveSliceTarget, activeMachineProfile.gcodeFlavor, parsedGcode?.klipperCommands.orEmpty(),
+                        )
+                    }
                     // Inline 3D G-code preview (auto-downsampled for large models)
                     if (parsedGcode != null && parsedGcode!!.layers.isNotEmpty()) {
                         // key() forces Compose to discard and recreate InlineGcodePreview when
@@ -3024,6 +3053,8 @@ fun PreviewScreen(
                     SliceCompleteSummaryCard(
                         result = s.result,
                         perExtruderFilamentMm = parsedGcode?.perExtruderFilamentMm ?: emptyList(),
+                        perExtruderFilamentGrams = parsedGcode?.perExtruderFilamentGrams.orEmpty(),
+                        hasFilamentFooterOrder = parsedGcode?.hasFilamentFooterOrder == true,
                         wipeTowerFilamentMm = parsedGcode?.wipeTowerFilamentMm ?: 0f,
                         bedTemp = config.bedTemp,
                         extruderColors = extruderColors,
@@ -3068,9 +3099,7 @@ fun PreviewScreen(
             }
             if (isBambuEmbeddedGcodePreview) {
                 BambuEmbeddedGcodeActionBar(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = actionModifier.align(Alignment.TopCenter),
                     canMapAndPrint = printerCapabilities.supportsUpload &&
                         printerCapabilities.supportsStartProject && printerFilamentSlots.isNotEmpty(),
                     canUploadOnly = printerCapabilities.supportsUpload,
@@ -3084,9 +3113,11 @@ fun PreviewScreen(
                     fallbackProject = viewModel.getEmbeddedBambuGcodeProject(),
                 )
                 SliceCompleteActionBar(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = actionModifier.align(Alignment.TopCenter),
+                    // After a printer change, explain the required re-slice first.
+                    offline = !sliceStale && (activePrinter?.let {
+                        it.kind == com.u1.slicer.data.PrinterKind.MOONRAKER && it.moonrakerUrl.isBlank()
+                    } ?: true),
                     onShare = onShareGcode,
                     onSave = onSaveGcode,
                     canMapAndPrint = !sliceStale && if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN) {
@@ -3104,6 +3135,7 @@ fun PreviewScreen(
                     } else printerCapabilities.supportsUpload &&
                         canSendSliceArtifactToPrinter(latestSliceArtifact, activePrinter),
                     betaNotice = when {
+                        sliceStale -> "Slice again to send your changes."
                         usesPlainGcodeSend(activePrinter) && !canSendSliceArtifactToPrinter(latestSliceArtifact, activePrinter) ->
                             "Slice again for the active machine profile before sending."
                         activePrinter?.machine == com.u1.slicer.data.MachineKind.ELEGOO_CENTAURI_CARBON ->
@@ -3111,6 +3143,8 @@ fun PreviewScreen(
                         activePrinter?.kind != com.u1.slicer.data.PrinterKind.BAMBU_LAN -> null
                         !canSendSliceArtifactToPrinter(latestSliceArtifact, activePrinter) ->
                             "This slice uses a different printer or nozzle diameter. Slice again for the selected printer before sending."
+                        previewBambuProject == null -> "Sending requires a sliced Bambu project."
+                        printerFilamentSlots.isEmpty() -> "Connect to the printer to check AMS slots before starting a print."
                         else -> null
                     },
                     primaryActionLabel = if (activePrinter?.kind == com.u1.slicer.data.PrinterKind.BAMBU_LAN || usesPlainGcodeSend(activePrinter)) {
@@ -3686,6 +3720,7 @@ fun SliceCompleteActionBar(
     onSave: () -> Unit,
     canMapAndPrint: Boolean = true,
     canUploadOnly: Boolean = true,
+    offline: Boolean = false,
     betaNotice: String? = null,
     primaryActionLabel: String = "Map & Print",
     secondaryActionLabel: String = "Upload Only",
@@ -3724,7 +3759,10 @@ fun SliceCompleteActionBar(
                     Text("Save")
                 }
             }
-            Row(
+            if (offline) {
+                Text("Add a printer address in Settings to upload or print.",
+                    style = MaterialTheme.typography.bodySmall)
+            } else Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -3762,9 +3800,9 @@ fun SliceCompleteActionBar(
                     )
                 }
             }
-            if (betaNotice != null) {
+            if (!offline && (betaNotice != null || (!canMapAndPrint && !canUploadOnly))) {
                 Text(
-                    betaNotice,
+                    betaNotice ?: "Sending is unavailable. Check the selected printer and connection in Settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -3803,7 +3841,14 @@ fun SliceCompleteSummaryCard(
      */
     mixToolSpacePalette: List<String> = emptyList(),
     slotCount: Int = 4,
+    perExtruderFilamentGrams: List<Float> = emptyList(),
+    hasFilamentFooterOrder: Boolean = false,
 ) {
+    val needs = remember(perExtruderFilamentMm, perExtruderFilamentGrams, result.estimatedFilamentGrams, hasFilamentFooterOrder) {
+        if (hasFilamentFooterOrder) com.u1.slicer.ui.filamentNeeds(
+            perExtruderFilamentMm, perExtruderFilamentGrams, result.estimatedFilamentGrams
+        ) else emptyMap()
+    }
     val displaySlots = remember(perExtruderFilamentMm, colorMapping, slotCount) {
         buildPerExtruderDisplaySlots(perExtruderFilamentMm.size, colorMapping, slotCount)
     }
@@ -3942,7 +3987,8 @@ fun SliceCompleteSummaryCard(
                                         color = Color.White.copy(alpha = 0.7f)
                                     )
                                     Text(
-                                        "%.0f mm (%.1f g)".format(mm, mm * 0.0024053f * 1.24f),
+                                        needs[fileIdx]?.let { "%.0f mm (%s g)".format(mm, it) }
+                                            ?: "%.0f mm (~%.1f g)".format(mm, mm * 0.0024053f * 1.24f),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.85f)
                                     )
@@ -3955,6 +4001,11 @@ fun SliceCompleteSummaryCard(
                     }
                 }
             }
+            com.u1.slicer.ui.FilamentSupplyCheck(
+                artifactId = System.identityHashCode(result),
+                needs = needs,
+                physicalTools = mixToolSpacePalette.isNotEmpty(),
+            )
             if (wipeTowerFilamentMm > 0.5f) {
                 HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                 InfoRow(
@@ -4458,7 +4509,10 @@ fun InlineModelPreview(
                 cameraState?.let { v.applyCameraState(it) }
                 lastSetMesh = m
             }
-            if (extruderColors.isNotEmpty()) {
+            if (!m.hasPerVertexColor && resolvedFilamentColors.size == 1 && colorMapping.isNullOrEmpty()) {
+                // Plain STL meshes use the instance colour, not the per-vertex palette.
+                v.setExtruderColors(resolvedFilamentColors)
+            } else if (extruderColors.isNotEmpty()) {
                 v.setExtruderColors(extruderColors)
             }
             // Phase 2 (Approach C) — prefer the mesh-aligned palette when the
@@ -4965,9 +5019,18 @@ fun InlineModelPreview(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .fillMaxWidth()
                     .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(Modifier.weight(1f)) {
+                    if (placementEnabled) Text(
+                        "Drag to move",
+                        modifier = Modifier.padding(start = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
                 if (onSmartPaint != null) {
                     FilledTonalButton(
                         onClick = onSmartPaint,
@@ -5037,6 +5100,13 @@ fun InlineModelPreview(
             }
             // Reset-view button (bottom-end, only when mesh is loaded)
             if (mesh != null && onResetView != null) {
+                IconButton(
+                    onClick = { viewerView?.zoomIn() },
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.4f), androidx.compose.foundation.shape.CircleShape)
+                ) {
+                    Icon(Icons.Default.ZoomIn, "Zoom in", tint = Color.White)
+                }
                 androidx.compose.material3.IconButton(
                     onClick = { onResetView.invoke() },
                     modifier = Modifier
@@ -5053,17 +5123,6 @@ fun InlineModelPreview(
                         tint = Color.White
                     )
                 }
-            }
-            // Placement mode indicator
-            if (placementEnabled) {
-                Text(
-                    "Drag to move objects",
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.7f)
-                )
             }
             if (viewerLoading && !previewTooLarge) {
                 ViewerLoadingOverlay(
@@ -5123,7 +5182,7 @@ fun InlineModelPreview(
                     scaleText,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(8.dp)
+                        .padding(start = 60.dp, bottom = 8.dp, end = 60.dp)
                         .background(
                             Color.Black.copy(alpha = 0.6f),
                             RoundedCornerShape(8.dp)
@@ -5149,7 +5208,7 @@ fun InlineModelPreview(
                     rotText,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 8.dp, bottom = 36.dp)
+                        .padding(start = 60.dp, bottom = 36.dp, end = 60.dp)
                         .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium,
@@ -5444,10 +5503,9 @@ fun ModelInfoDialog(
  * The prime tower toggle stays — it's a slicing setting, not a slot
  * mapping concern.
  *
- * Hidden entirely for files with one filament and a single-extruder
- * config (no point showing one row with no controls).
+ * Compact single-nozzle rows keep their original file number for display.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PrintSetupSection(
     detectedColors: List<String>,
@@ -5470,6 +5528,8 @@ fun PrintSetupSection(
     anyMixAssigned: Boolean = false,
     filamentOverrides: Map<Int, SlicerViewModel.FilamentOverride> = emptyMap(),
     onMaterialOverride: (fileIndex: Int, materialType: String?) -> Unit = { _, _ -> },
+    onNozzleChoice: (Int, com.u1.slicer.data.FilamentProfile) -> Unit = { _, _ -> },
+    maxNozzleTemperatureC: Int = com.u1.slicer.machine.MachineProfile.DEFAULT_MAX_NOZZLE_TEMPERATURE_C,
     onColorOverride: (fileIndex: Int, color: String?) -> Unit = { _, _ -> },
     importedMixRecipe: MixedFilamentSliceSummary? = null,
     mixRecipeSource: MixedFilamentDefinitionSource = MixedFilamentDefinitionSource.NONE,
@@ -5481,7 +5541,10 @@ fun PrintSetupSection(
     mixSlotsContent: (@Composable () -> Unit)? = null,
     hasPerVolumeOverrides: Boolean = false,
     onRestoreAllFilamentAssignments: () -> Unit = {},
+    displayFileIndices: List<Int> = emptyList(),
 ) {
+    // Material and colour callbacks still accept compact rows and resolve them in the view model.
+    fun fileIndex(row: Int) = displayFileIndices.getOrElse(row) { row }
     // Note: onMappingChange / onAutoMap kept in the signature because callers
     // still pass them (they wired the legacy slot-picker path). They're
     // unused by Phase 2.6a — the slot picker has moved to the Filament
@@ -5545,7 +5608,7 @@ fun PrintSetupSection(
                         modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (isMultiColor) "Filaments (${detectedColors.size})"
+                        if (isMultiColor && detectedColors.size > 1) "Filaments (${detectedColors.size})"
                         else if (effectiveDetectedColors.size == 1) "Filament"
                         else "Print Setup",
                         fontWeight = FontWeight.Bold, fontSize = 16.sp,
@@ -5558,7 +5621,7 @@ fun PrintSetupSection(
                 )
             }
 
-            if (detectedColors.isNotEmpty()) {
+            if (detectedColors.isNotEmpty() && (slotCount > 1 || availableMixes.isNotEmpty())) {
                 OutlinedButton(onClick = { showColourRemap = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         if (availableMixes.isEmpty()) "Remap file colours to tools"
@@ -5576,13 +5639,20 @@ fun PrintSetupSection(
                     onDismissRequest = { showColourRemap = false },
                     title = { Text("Colour remap") },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            effectiveDetectedColors.forEachIndexed { index, _ ->
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            effectiveDetectedColors.forEachIndexed { row, _ ->
+                                val index = fileIndex(row)
                                 val current = draft[index]?.destination
                                 Text("Filament ${index + 1}")
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     (0 until slotCount.coerceIn(1, 4)).forEach { slot ->
                                         FilterChip(
+                                            modifier = Modifier.semantics {
+                                                contentDescription = "Filament ${index + 1} to E${slot + 1}"
+                                            },
                                             selected = current == com.u1.slicer.data.CanonicalColourDestination.PhysicalSlot(slot),
                                             onClick = {
                                                 draft[index] = com.u1.slicer.data.CanonicalColourRemap(
@@ -5596,6 +5666,9 @@ fun PrintSetupSection(
                                 }
                                 availableMixes.forEach { mix ->
                                     FilterChip(
+                                        modifier = Modifier.semantics {
+                                            contentDescription = "Filament ${index + 1} to ${mix.label}"
+                                        },
                                         selected = current == com.u1.slicer.data.CanonicalColourDestination.Mix(mix.id),
                                         onClick = {
                                             draft[index] = com.u1.slicer.data.CanonicalColourRemap(
@@ -5640,6 +5713,7 @@ fun PrintSetupSection(
                     )
                     run {
                         effectiveDetectedColors.forEachIndexed { colorIdx, modelColor ->
+                            val filamentLabel = "Filament ${fileIndex(colorIdx) + 1}"
                             val override = filamentOverrides[colorIdx]
                             val suggestedSlot = mapping.getOrElse(colorIdx) { 0 }
                             val suggestedPreset = extruderPresets.firstOrNull { it.index == suggestedSlot }
@@ -5653,12 +5727,13 @@ fun PrintSetupSection(
                             val isOverridden = override?.materialType != null
                             
                             val displayTemp = resolved?.second ?: if (isOverridden) {
-                                com.u1.slicer.nozzleTempDefaultForMaterial(materialType)
+                                override?.nozzleChoice?.temperature ?: com.u1.slicer.nozzleTempDefaultForMaterial(materialType)
                             } else {
                                 profile?.nozzleTemp ?: com.u1.slicer.nozzleTempDefaultForMaterial(materialType)
                             }
 
-                            Row(
+                            com.u1.slicer.ui.FilamentPickerLayout(
+                                detailed = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(
@@ -5666,92 +5741,146 @@ fun PrintSetupSection(
                                         RoundedCornerShape(8.dp)
                                     )
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                // Filament colour swatch — tap to override.
-                                val effectiveColor = override?.color ?: modelColor
-                                val colorIsOverridden = override?.color != null
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(com.u1.slicer.ui.parseHexColor(effectiveColor))
-                                        .border(
-                                            if (colorIsOverridden) 2.dp else 1.dp,
-                                            if (colorIsOverridden)
-                                                MaterialTheme.colorScheme.primary
-                                            else
-                                                MaterialTheme.colorScheme.outline,
-                                            androidx.compose.foundation.shape.CircleShape,
+                                source = {
+                                    // Filament colour swatch — tap to override.
+                                    val effectiveColor = override?.color ?: modelColor
+                                    val colorIsOverridden = override?.color != null
+                                    Box(
+                                        modifier = Modifier.size(48.dp)
+                                            .semantics { contentDescription = "Change colour for $filamentLabel, $effectiveColor" }
+                                            .clickable(role = Role.Button) { editingColorFor = colorIdx }
+                                            .padding(10.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(com.u1.slicer.ui.parseHexColor(effectiveColor))
+                                            .border(
+                                                if (colorIsOverridden) 2.dp else 1.dp,
+                                                if (colorIsOverridden)
+                                                    MaterialTheme.colorScheme.primary
+                                                else
+                                                    MaterialTheme.colorScheme.outline,
+                                                androidx.compose.foundation.shape.CircleShape,
+                                            )
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            filamentLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
                                         )
-                                        .clickable { editingColorFor = colorIdx }
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Filament ${colorIdx + 1}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    Text(
-                                        effectiveColor.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                    )
-                                }
-                                // Material type chip — tap to override.
-                                Box {
-                                    Surface(
-                                        color = if (isOverridden)
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        else
-                                            MaterialTheme.colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.clickable { editingMaterialFor = colorIdx },
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        Text(
+                                            effectiveColor.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                        )
+                                    }
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    // Material type chip — tap to override.
+                                    Box(Modifier.weight(1f, fill = false)) {
+                                        Surface(
+                                            color = if (isOverridden)
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            else
+                                                MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .semantics { contentDescription = "Change material for $filamentLabel, $materialType" }
+                                                .clickable(role = Role.Button) { editingMaterialFor = colorIdx },
                                         ) {
-                                            Text(
-                                                materialType,
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                            Spacer(Modifier.width(2.dp))
-                                            Icon(
-                                                Icons.Default.ArrowDropDown, null,
-                                                modifier = Modifier.size(16.dp),
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                                            ) {
+                                                Text(
+                                                    materialType,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                                Spacer(Modifier.width(2.dp))
+                                                Icon(
+                                                    Icons.Default.ArrowDropDown, null,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = editingMaterialFor == colorIdx,
+                                            onDismissRequest = { editingMaterialFor = null },
+                                        ) {
+                                            listOf("PLA", "PETG", "ABS", "TPU", "PA", "PC").forEach { m ->
+                                                DropdownMenuItem(
+                                                    text = { Text(m) },
+                                                    onClick = {
+                                                        onMaterialOverride(colorIdx, m)
+                                                        editingMaterialFor = null
+                                                    },
+                                                )
+                                            }
+                                            if (isOverridden) {
+                                                HorizontalDivider()
+                                                DropdownMenuItem(
+                                                    text = { Text("Reset to default", style = MaterialTheme.typography.labelMedium) },
+                                                    onClick = {
+                                                        onMaterialOverride(colorIdx, null)
+                                                        editingMaterialFor = null
+                                                    },
+                                                )
+                                            }
+                                            if (filaments.isNotEmpty()) {
+                                                HorizontalDivider()
+                                                Text(
+                                                    "Saved material, nozzle temperatures, max flow and flow ratio",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                                )
+                                                filaments.forEach { saved ->
+                                                    val usable = com.u1.slicer.data.FilamentNozzleChoice(saved).usableOn(maxNozzleTemperatureC)
+                                                    DropdownMenuItem(
+                                                        enabled = usable,
+                                                        text = {
+                                                            Column {
+                                                                Text(saved.name)
+                                                                val first = saved.nozzleTempInitialLayer
+                                                                Text(
+                                                                    "${saved.material} · ${saved.nozzleTemp}°C" +
+                                                                        (if (first != null && first != saved.nozzleTemp)
+                                                                            " · First layer $first°C" else "") +
+                                                                        saved.maxVolumetricSpeed?.let { " · $it mm³/s" }.orEmpty() +
+                                        saved.flowRatio?.let { " · ratio $it" }.orEmpty(),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                )
+                                                                if (!usable) Text(
+                                                                    "Check material and temperatures (max $maxNozzleTemperatureC°C)",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                )
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            onNozzleChoice(colorIdx, saved)
+                                                            editingMaterialFor = null
+                                                        },
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
-                                    DropdownMenu(
-                                        expanded = editingMaterialFor == colorIdx,
-                                        onDismissRequest = { editingMaterialFor = null },
-                                    ) {
-                                        listOf("PLA", "PETG", "ABS", "TPU", "PA", "PC").forEach { m ->
-                                            DropdownMenuItem(
-                                                text = { Text(m) },
-                                                onClick = {
-                                                    onMaterialOverride(colorIdx, m)
-                                                    editingMaterialFor = null
-                                                },
-                                            )
-                                        }
-                                        if (isOverridden) {
-                                            HorizontalDivider()
-                                            DropdownMenuItem(
-                                                text = { Text("Reset to default", style = MaterialTheme.typography.labelMedium) },
-                                                onClick = {
-                                                    onMaterialOverride(colorIdx, null)
-                                                    editingMaterialFor = null
-                                                },
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        "${displayTemp}°C",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    )
                                 }
+                            }
+                            override?.nozzleChoice?.let { choice ->
                                 Text(
-                                    "${displayTemp}°C",
+                                    "${choice.name} · First layer ${choice.firstLayerTemperature}°C" +
+                                        choice.maxVolumetricSpeed?.let { " · $it mm³/s" }.orEmpty() +
+                                        choice.flowRatio?.let { " · ratio $it" }.orEmpty(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
@@ -5819,7 +5948,7 @@ fun PrintSetupSection(
                             val suggestedPreset = extruderPresets.firstOrNull { it.index == suggestedSlot }
                             val materialType = resolved?.first ?: override?.materialType ?: suggestedPreset?.materialType ?: "PLA"
                             com.u1.slicer.data.FilamentEntry(
-                                fileIndex = colorIdx,
+                                fileIndex = fileIndex(colorIdx),
                                 color = override?.color ?: color,
                                 materialType = materialType,
                                 source = com.u1.slicer.data.FilamentSource.FILE_COLOUR
@@ -5900,7 +6029,7 @@ fun PrintSetupSection(
     // Phase 2.6c — colour edit dialog for the row whose swatch was tapped.
     editingColorFor?.let { idx ->
         val current = filamentOverrides[idx]?.color
-            ?: detectedColors.getOrNull(idx)
+            ?: effectiveDetectedColors.getOrNull(idx)
             ?: "#FFFFFF"
         com.u1.slicer.ui.FilamentColorEditDialog(
             initialHex = current,
@@ -6615,10 +6744,6 @@ fun InlineGcodePreview(
         maxLayer = hi
         onLayerRangeChange(lo, hi)
     }
-    // B143: 1-based mapping so the slider's top position reads N/N, not N-1/N.
-    val displayLayer =
-        com.u1.slicer.ui.computeDisplayLayer(maxLayer, displayLayerCount, gcodeLayerCount)
-
     val previewColors = remember(extruderColors, colorMapping, resolvedFilamentColors, slotCount) {
         normalizeGcodePreviewColors(
             extruderColors,
@@ -6703,6 +6828,9 @@ fun InlineGcodePreview(
                     modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
                 ) {
                     if (onResetView != null) {
+                        IconButton(onClick = { viewerView?.zoomIn() }) {
+                            Icon(Icons.Default.ZoomIn, "Zoom in", tint = Color.White)
+                        }
                         IconButton(onClick = {
                             onResetView.invoke()
                         }) {
@@ -6729,13 +6857,6 @@ fun InlineGcodePreview(
                             tint = Color.White.copy(alpha = 0.8f))
                     }
                 }
-                // Layer label overlay — map gcode layer index to display layer
-                Text(
-                    "Layer $displayLayer/$displayLayerCount",
-                    fontSize = 10.sp,
-                    color = Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
-                )
                 if (viewerLoading) {
                     ViewerLoadingOverlay(
                         label = "Preparing preview…",
@@ -6745,7 +6866,7 @@ fun InlineGcodePreview(
             }
             com.u1.slicer.ui.PreviewLayers(
                 minLayer, maxLayer, displayLayerCount, gcodeLayerCount,
-                parsedGcode.isPreviewSimplified, changeRange
+                parsedGcode.isPreviewSimplified, parsedGcode, changeRange
             )
             if (gcodeLayerCount > 1) {
                 RangeSlider(

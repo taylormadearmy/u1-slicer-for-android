@@ -18,12 +18,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.u1.slicer.ui.documentDisplayName
 import com.u1.slicer.data.BambuConfig
@@ -65,9 +67,22 @@ fun PrinterEditDialog(
     var machine by remember { mutableStateOf(existing?.machine ?: if (initialMachineProfile != null) MachineKind.GENERIC_KLIPPER else defaultMachineKind(initialKind)) }
     var profile by remember { mutableStateOf(existing?.machineProfile ?: initialMachineProfile) }
     var url by remember { mutableStateOf(existing?.host?.url ?: existing?.moonrakerUrl.orEmpty()) }
-    var apiKey by remember { mutableStateOf(existing?.host?.apiKey ?: existing?.apiKey.orEmpty()) }
-    var username by remember { mutableStateOf(existing?.username.orEmpty()) }
-    var password by remember { mutableStateOf(existing?.password.orEmpty()) }
+    // COSMOS changes the implicit port even when the address text hasn't changed.
+    val destination = normalizePrintHostUrl(
+        if (machine == MachineKind.GENERIC_KLIPPER && hostType == HostType.MOONRAKER &&
+            profile == CosmosMachineProfile.profile
+        ) cosmosPrinterUrl(url) else url,
+        hostType,
+    )
+    val saved = existing?.takeIf {
+        it.kind == kind && it.hostType == hostType &&
+            normalizePrintHostUrl(it.host?.url ?: it.moonrakerUrl, hostType) == destination
+    }
+    var apiKey by remember(kind, hostType, destination) {
+        mutableStateOf(saved?.host?.apiKey ?: saved?.apiKey.orEmpty())
+    }
+    var username by remember(kind, hostType, destination) { mutableStateOf(saved?.username.orEmpty()) }
+    var password by remember(kind, hostType, destination) { mutableStateOf(saved?.password.orEmpty()) }
     var ip by remember { mutableStateOf(existing?.bambu?.ip.orEmpty()) }
     var accessCode by remember { mutableStateOf(existing?.bambu?.accessCode.orEmpty()) }
     var serial by remember { mutableStateOf(existing?.bambu?.serial.orEmpty()) }
@@ -76,6 +91,11 @@ fun PrinterEditDialog(
     var result by remember { mutableStateOf<String?>(null) }
     var resetSerial by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
+    var connectionRevision by remember { mutableIntStateOf(0) }
+    fun connectionChanged() {
+        result = null
+        connectionRevision++
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val draftId = remember { existing?.id ?: UUID.randomUUID().toString() }
@@ -92,7 +112,7 @@ fun PrinterEditDialog(
                 require(imported.machines.size == 1) { "Select exactly one machine profile." }
                 profile = GenericMachineProfile.fromJson(imported.machines.single().machineJson)
                 machine = if (profile?.gcodeFlavor == "klipper") MachineKind.GENERIC_KLIPPER else MachineKind.GENERIC_MARLIN
-                result = null
+                connectionChanged()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 result = error.message ?: "Cannot import machine profile"
@@ -107,8 +127,7 @@ fun PrinterEditDialog(
         apiKey = if (kind == PrinterKind.MOONRAKER) apiKey.trim().takeIf { it.isNotBlank() } else existing?.apiKey,
         username = username.trim().takeIf { it.isNotBlank() },
         password = password.takeIf { it.isNotBlank() },
-        moonrakerUrl = if (kind == PrinterKind.MOONRAKER) normalizePrintHostUrl(
-            if (machine == MachineKind.GENERIC_KLIPPER && hostType == HostType.MOONRAKER && profile == CosmosMachineProfile.profile) cosmosPrinterUrl(url) else url, hostType) else "",
+        moonrakerUrl = if (kind == PrinterKind.MOONRAKER) destination else "",
         bambu = if (kind == PrinterKind.BAMBU_LAN) BambuConfig(ip.trim(), accessCode.trim(), serial.trim().uppercase(java.util.Locale.ROOT), model, bambuNozzleDiameter) else null,
         machine = machine,
         machineProfile = profile.takeIf { machine == MachineKind.GENERIC_KLIPPER || machine == MachineKind.GENERIC_MARLIN },
@@ -180,11 +199,11 @@ fun PrinterEditDialog(
                         PrinterKind.OCTOPRINT -> MachineKind.GENERIC_KLIPPER
                         else -> if (machine == MachineKind.SNAPMAKER_U1 || machine == MachineKind.GENERIC_KLIPPER) machine else MachineKind.GENERIC_KLIPPER
                     }
-                    result = null
+                    connectionChanged()
                 }
                 if (!canChangePrinterKind(existing)) Text("Add a new printer to change its connection type.", style = MaterialTheme.typography.bodySmall)
                 if (kind == PrinterKind.MOONRAKER && machine != MachineKind.SNAPMAKER_U1) {
-                    PrinterChoice("Host type", hostType, hostTypes, { it.name }) { hostType = it; result = null }
+                    PrinterChoice("Host type", hostType, hostTypes, { it.name }) { hostType = it; connectionChanged() }
                 }
                 if (kind == PrinterKind.MOONRAKER) {
                     PrinterChoice("Machine", machine, machineKinds, {
@@ -193,7 +212,11 @@ fun PrinterEditDialog(
                             MachineKind.GENERIC_MARLIN -> "Generic Marlin"
                             else -> "Generic Klipper"
                         }
-                    }) { machine = it; result = null }
+                    }) {
+                        machine = it
+                        if (it == MachineKind.SNAPMAKER_U1) hostType = HostType.MOONRAKER
+                        connectionChanged()
+                    }
                 }
                 if (machine == MachineKind.SNAPMAKER_U1) {
                     Text("Installed nozzles", style = MaterialTheme.typography.titleSmall)
@@ -212,7 +235,7 @@ fun PrinterEditDialog(
                             profile = CosmosMachineProfile.profile
                             machine = MachineKind.GENERIC_KLIPPER
                             hostType = HostType.MOONRAKER
-                            result = null
+                            connectionChanged()
                         }) { Text("Use COSMOS profile for CC1") }
                     }
                     if (profile == CosmosMachineProfile.profile) {
@@ -222,13 +245,13 @@ fun PrinterEditDialog(
                 }
                 if (kind == PrinterKind.ELEGOO_CC1) Text("For stock CC1 firmware. For COSMOS, add a COSMOS printer using Moonraker instead. Support is beta and has not been validated on hardware. Carbon 2 is not supported.", style = MaterialTheme.typography.bodySmall)
                 if (kind == PrinterKind.BAMBU_LAN) {
-                    PrinterChoice("Bambu model", model, BambuModel.entries, { it.name.replace('_', ' ') }) { model = it; result = null }
-                    PrinterChoice("Nozzle diameter", bambuNozzleDiameter, BambuConfig.SUPPORTED_NOZZLE_DIAMETERS, { "$it mm" }) { bambuNozzleDiameter = it; result = null }
+                    PrinterChoice("Bambu model", model, BambuModel.entries, { it.name.replace('_', ' ') }) { model = it; connectionChanged() }
+                    PrinterChoice("Nozzle diameter", bambuNozzleDiameter, BambuConfig.SUPPORTED_NOZZLE_DIAMETERS, { "$it mm" }) { bambuNozzleDiameter = it; connectionChanged() }
                     Text("Changing nozzle diameter requires slicing again.", style = MaterialTheme.typography.bodySmall)
                     if (model == BambuModel.H2D) Text("Use the same nozzle diameter on both hotends.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(ip, { ip = it; result = null }, label = { Text("Printer IP") }, singleLine = true)
-                    OutlinedTextField(accessCode, { accessCode = it; result = null }, label = { Text("Access code") }, singleLine = true)
-                    OutlinedTextField(serial, { serial = it; result = null }, label = { Text("Serial") }, singleLine = true)
+                    OutlinedTextField(ip, { ip = it; connectionChanged() }, label = { Text("Printer IP") }, singleLine = true)
+                    OutlinedTextField(accessCode, { accessCode = it; connectionChanged() }, label = { Text("Access code") }, singleLine = true)
+                    OutlinedTextField(serial, { serial = it; connectionChanged() }, label = { Text("Serial") }, singleLine = true)
                     Text("Connect on a trusted network the first time. The app remembers this printer's TLS keys.", style = MaterialTheme.typography.bodySmall)
                     if (serial.isNotBlank()) {
                         TextButton(enabled = !testing, onClick = { resetSerial = serial.trim() }) {
@@ -236,19 +259,37 @@ fun PrinterEditDialog(
                         }
                     }
                 } else {
-                    OutlinedTextField(url, { url = it; result = null }, label = { Text(if (kind == PrinterKind.ELEGOO_CC1) "Printer IP or hostname" else "Printer URL") }, singleLine = true)
-                    if (hostType == HostType.OCTOPRINT || hostType == HostType.PRUSALINK) OutlinedTextField(apiKey, { apiKey = it; result = null }, label = { Text("API key (optional)") }, singleLine = true)
+                    OutlinedTextField(url, { url = it; connectionChanged() }, label = { Text(if (kind == PrinterKind.ELEGOO_CC1) "Printer IP or hostname" else "Printer URL") }, singleLine = true)
+                    if (hostType == HostType.MOONRAKER || hostType == HostType.OCTOPRINT || hostType == HostType.PRUSALINK) {
+                        OutlinedTextField(
+                            apiKey, { apiKey = it; connectionChanged() },
+                            label = { Text("API key (optional)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                        )
+                    }
                     if (hostType == HostType.PRUSALINK) {
-                        OutlinedTextField(username, { username = it; result = null }, label = { Text("Username (optional)") }, singleLine = true)
-                        OutlinedTextField(password, { password = it; result = null }, label = { Text("Password (optional)") }, singleLine = true)
+                        OutlinedTextField(username, { username = it; connectionChanged() }, label = { Text("Username (optional)") }, singleLine = true)
+                        OutlinedTextField(password, { password = it; connectionChanged() }, label = { Text("Password (optional)") },
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true)
                     }
                 }
                 TextButton(enabled = !testing && addressValid && machineValid, onClick = {
+                    val revision = connectionRevision
+                    result = null
                     testing = true
                     scope.launch {
-                        try { result = onTest(draft()) ?: "OK" }
-                        catch (error: Exception) { if (error is CancellationException) throw error; result = error.message ?: "Connection failed" }
-                        finally { testing = false }
+                        val outcome = try {
+                            if (connectionRevision != revision) return@launch
+                            onTest(draft()) ?: "OK"
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            error.message ?: "Connection failed"
+                        } finally {
+                            testing = false
+                        }
+                        // Editing a URL, credential or host invalidates an in-flight result.
+                        if (connectionRevision == revision) result = outcome
                     }
                 }) { Text(if (testing) "Testing..." else "Test connection") }
                 result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

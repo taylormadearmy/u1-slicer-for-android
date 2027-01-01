@@ -122,11 +122,10 @@ function Wait-State {
         }
         $lastDumpMarker = $joined.LastIndexOf("=== DUMP_STATE ===")
         $latestState = if ($lastDumpMarker -ge 0) { $joined.Substring($lastDumpMarker) } else { $joined }
-        if ($latestState -match $Pattern) {
-            return $joined
-        }
-        if ($latestState -match "State: Error") {
-            return $joined
+        # Callers also extract plate selection and the output path from this result.
+        # Older dumps may contain a success from before a plate change or error.
+        if ($latestState -match $Pattern -or $latestState -match "State: Error") {
+            return $latestState
         }
         Write-Step "$Label still pending..."
         Start-Sleep -Seconds 5
@@ -293,7 +292,6 @@ function Run-Scenario($Scenario, [int]$Index, [int]$Total) {
         Write-Step "[$Index/$Total] slicing $($Scenario.Name)"
         Broadcast "SLICE"
         $sliceLog = Wait-State "State: SliceComplete" $Scenario.SliceTimeoutSeconds "slice $($Scenario.Name)"
-        Capture-Screenshot $summaryShot
         $sliceOk = $sliceLog -match "State: SliceComplete"
         if ($sliceLog -match "gcodePath=([^,\)]+)") {
             $gcodePath = $Matches[1]
@@ -305,6 +303,13 @@ function Run-Scenario($Scenario, [int]$Index, [int]$Total) {
                 $gcodeChecks = Get-GcodeChecks $exportPath
             }
         }
+        # The debug slice broadcast bypasses the normal button's navigation.
+        # Capture the result screen after exporting, while the job is still active.
+        if ($sliceOk -and !$Scenario.SmartPaint) {
+            Broadcast "NAVIGATE" @("--es", "screen", "preview")
+            Start-Sleep -Seconds 3
+        }
+        Capture-Screenshot $summaryShot
     } else {
         $sliceLog = $loadLog
         Capture-Screenshot $summaryShot
@@ -334,7 +339,9 @@ function Run-Scenario($Scenario, [int]$Index, [int]$Total) {
         Start-Sleep -Seconds 3
         Capture-Screenshot (Join-Path $ArtifactDir "$safe-preview.png")
     }
-    $status = if ($loadOk -and ($Scenario.Kind -ne "slice" -or $sliceChecksOk)) { "PASS" } else { "FAIL" }
+    # Local exports can succeed even if reselecting the same fixture detached its transport.
+    $uploadAvailable = $sliceLog -match 'Capabilities: [^\r\n]*supportsUpload=true'
+    $status = if ($loadOk -and $uploadAvailable -and ($Scenario.Kind -ne "slice" -or $sliceChecksOk)) { "PASS" } else { "FAIL" }
     $lines = @(
         "SCENARIO: $($Scenario.Name)",
         "DATE: $(Get-Date -Format s)",
@@ -348,6 +355,7 @@ function Run-Scenario($Scenario, [int]$Index, [int]$Total) {
         "LOG: $logFile",
         "---",
         "load: $(if ($loadOk) { 'PASS' } else { 'FAIL' })",
+        "uploadAvailable: $(if ($uploadAvailable) { 'PASS' } else { 'FAIL' })",
         "smartPaintAccept: $(if (!$Scenario.SmartPaint) { 'N/A' } elseif ($smartPaintOk) { 'PASS' } else { 'FAIL' })",
         "plateSelect: $(if ($Scenario.Plate -eq $null) { 'N/A' } elseif ($plateOk) { 'PASS' } else { 'FAIL' })",
         "slice: $(if ($Scenario.Kind -ne 'slice') { 'N/A' } elseif ($sliceOk) { 'PASS' } else { 'FAIL' })",

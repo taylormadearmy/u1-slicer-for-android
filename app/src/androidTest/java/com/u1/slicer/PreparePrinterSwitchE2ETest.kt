@@ -52,6 +52,24 @@ class PreparePrinterSwitchE2ETest {
             } }
             assertTrue(result.toString(), result is SlicerViewModel.SlicerState.SliceComplete)
             assertFalse(vm.sliceStale.value)
+            val output = File((result as SlicerViewModel.SlicerState.SliceComplete).result.gcodePath)
+            val head = output.useLines { it.take(60).toList() }
+            assertFalse("Unexpected U1 limits: ${head.take(26).map { it.take(100) }}",
+                head.any { it.substringBefore(' ') in setOf("M201", "M203", "M205") })
+            assertTrue("U1 heat commands missing", output.useLines { lines ->
+                lines.any { it.startsWith("M104 S") || it.startsWith("M109 S") || it.startsWith("PRINT_START") }
+            })
+            val exported = File.createTempFile("u1-limits-", ".gcode", app.cacheDir)
+            try {
+                assertTrue(vm.prepareSliceExport(output, exported))
+                for (file in listOf(output, exported)) {
+                    val check = com.u1.slicer.gcode.KlipperCommandCheck()
+                    file.useLines { lines -> lines.forEachIndexed { i, line -> check.observe(line, 0, i + 1) } }
+                    assertEquals(emptyList<com.u1.slicer.gcode.KlipperCommandFinding>(), check.findings())
+                }
+            } finally {
+                exported.delete()
+            }
             compose.setContent {
                 MaterialTheme {
                     when (screen.value) {

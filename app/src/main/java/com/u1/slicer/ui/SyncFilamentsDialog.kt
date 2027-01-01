@@ -81,7 +81,7 @@ fun SyncFilamentsDialog(
                 ) {
                     itemsIndexed(canonicalList.filaments) { idx, entry ->
                         SyncFilamentRow(
-                            fileIndex = idx,
+                            fileIndex = entry.fileIndex,
                             fileColor = entry.color,
                             extruderPresets = extruderPresets,
                             selectedSlot = mapping.getOrElse(idx) { 0 },

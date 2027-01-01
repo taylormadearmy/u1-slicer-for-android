@@ -29,7 +29,11 @@ object GcodeParser {
         bedWidth: Float,
         bedHeight: Float,
         colorSegmentsByPausePrint: Boolean = false,
-        maxMoves: Int = DEFAULT_MAX_MOVES
+        maxMoves: Int = DEFAULT_MAX_MOVES,
+        maxLayers: Int = Int.MAX_VALUE,
+        checkActive: (() -> Unit)? = null,
+        onTimeEstimate: ((Int, String) -> Unit)? = null,
+        liveExtrusionsOnly: Boolean = false,
     ): ParsedGcode {
         // Estimate total moves from file size.  Use 16 bytes/line (conservative lower
         // bound) so we overestimate the move count — this produces a higher stride,
@@ -46,7 +50,14 @@ object GcodeParser {
         var layerIndex = 0
         var totalMovesCount = 0
         var storedMovesCount = 0
+        var extrusionCount = 0
         var hasUnflushedMoves = false
+        fun finishLayer() {
+            require(layerIndex < maxLayers) { "Preview layer limit exceeded" }
+            layers.add(GcodeLayer(layerIndex++, currentZ, currentMoves.toList()))
+            currentMoves.clear()
+            hasUnflushedMoves = false
+        }
 
         var x = 0f
         var y = 0f
@@ -56,6 +67,7 @@ object GcodeParser {
         var lastE = 0f
         var absoluteE = true
         var perExtruderMm = emptyList<Float>()
+        var perExtruderGrams = emptyList<Float>()
         // Phase 2 — multi-filament files (paint segmentation, MMU) can have
         // more than 4 distinct T-indices in the G-code (H2C benchy: 7,
         // Buzz plate 9: 11). FloatArray(4) silently truncated; we now grow
@@ -75,18 +87,28 @@ object GcodeParser {
         var wipeTowerE = 0f      // total E extruded in prime/wipe tower regions
         var wipeTowerEStart = Float.NaN  // E value at entry to prime tower region
         var lineNumber = 0
+        val insights = PrintInsightsBuilder()
+        val klipperCheck = KlipperCommandCheck()
 
         BufferedReader(FileReader(file)).use { reader ->
             var line: String?
             while (reader.readLine().also { line = it } != null) {
                 lineNumber++
+                if (lineNumber % 4096 == 0) checkActive?.invoke()
                 val l = line!!
                 val len = l.length
 
                 // Find first non-space character (avoids trim() String allocation)
                 var start = 0
-                while (start < len && l[start] == ' ') start++
+                while (start < len && l[start].isSeparator()) start++
                 if (start >= len) continue
+                if (onTimeEstimate != null && startsWithAt(l, start, "M73") &&
+                    start + 3 < len && l[start + 3].isSeparator()) {
+                    onTimeEstimate(lineNumber, l)
+                }
+                when (l[start]) {
+                    'M', 'm', 'N', 'n', '\t' -> klipperCheck.observe(l, start, lineNumber)
+                }
 
                 // Comment-only line
                 if (l[start] == ';') {
@@ -99,23 +121,25 @@ object GcodeParser {
                             pausePrintSegmentsBumped++
                         }
                     }
-                    if (startsWithAt(l, start, ";LAYER_CHANGE") || startsWithAt(l, start, "; layer_change")) {
+                    if (startsWithAt(l, start, ";LAYER_CHANGE") || startsWithAt(l, start, "; layer_change") ||
+                        startsWithAt(l, start, "; CHANGE_LAYER")) {
+                        insights.layerMarker()
                         if (currentMoves.isNotEmpty() || hasUnflushedMoves) {
-                            layers.add(GcodeLayer(layerIndex++, currentZ, currentMoves.toList()))
-                            currentMoves.clear()
-                            hasUnflushedMoves = false
+                            finishLayer()
                         }
                     }
                     if (perExtruderMm.isEmpty() && startsWithAt(l, start, "; filament used [mm]")) {
-                        val eqIdx = l.indexOf('=', start)
-                        if (eqIdx >= 0) {
-                            val valStr = l.substring(eqIdx + 1).trim()
-                            perExtruderMm = valStr.split(',').mapNotNull { it.trim().toFloatOrNull() }
-                        }
+                        perExtruderMm = parseFilamentVector(l, start + "; filament used [mm]".length)
+                    } else if (perExtruderGrams.isEmpty() && startsWithAt(l, start, "; filament used [g]")) {
+                        perExtruderGrams = parseFilamentVector(l, start + "; filament used [g]".length)
                     }
-                    // ;TYPE: feature type annotations from OrcaSlicer
-                    if (startsWithAt(l, start, ";TYPE:")) {
-                        val typeName = l.substring(start + 6).trim()
+                    val typeOffset = when {
+                        startsWithAt(l, start, ";TYPE:") -> start + 6
+                        startsWithAt(l, start, "; FEATURE:") -> start + 10
+                        else -> continue
+                    }
+                    run {
+                        val typeName = l.substring(typeOffset, minOf(len, typeOffset + 128)).trim()
                         val prevFeature = currentFeatureType
                         currentFeatureLabel = typeName
                         currentFeatureType = when {
@@ -151,7 +175,7 @@ object GcodeParser {
 
                 // Find end of command token (avoids split() List allocation)
                 var cmdEnd = start
-                while (cmdEnd < len && l[cmdEnd] != ' ' && l[cmdEnd] != ';') cmdEnd++
+                while (cmdEnd < len && !l[cmdEnd].isSeparator() && l[cmdEnd] != ';') cmdEnd++
                 val cmdLen = cmdEnd - start
                 if (cmdLen == 0) continue
 
@@ -168,11 +192,11 @@ object GcodeParser {
                         var newX = x; var newY = y; var newZ = currentZ; var newE = Float.NaN
                         var pos = cmdEnd
                         while (pos < len) {
-                            while (pos < len && l[pos] == ' ') pos++
+                            while (pos < len && l[pos].isSeparator()) pos++
                             if (pos >= len || l[pos] == ';') break
                             val letter = l[pos++]
                             val valStart = pos
-                            while (pos < len && l[pos] != ' ' && l[pos] != ';') pos++
+                            while (pos < len && !l[pos].isSeparator() && l[pos] != ';') pos++
                             if (pos == valStart) continue
                             val v = parseGFloat(l, valStart, pos)
                             when (letter) {
@@ -180,14 +204,13 @@ object GcodeParser {
                                 'Y' -> newY = v
                                 'Z' -> newZ = v
                                 'E' -> newE = v
+                                'F' -> insights.feedrate(v)
                             }
                         }
 
                         if (newZ != currentZ) {
                             if (currentMoves.isNotEmpty() || hasUnflushedMoves) {
-                                layers.add(GcodeLayer(layerIndex++, currentZ, currentMoves.toList()))
-                                currentMoves.clear()
-                                hasUnflushedMoves = false
+                                finishLayer()
                             }
                             currentZ = newZ
                         }
@@ -195,12 +218,13 @@ object GcodeParser {
                         val hasE = !newE.isNaN()
                         val eBefore = lastE
                         val isExtrude = hasE && if (absoluteE) newE > eBefore else newE > 0f
-                        if (hasE) lastE = newE
+                        if (hasE) lastE = if (absoluteE) newE else lastE + newE
 
                         if (newX != x || newY != y) {
                             val moveExtruder =
                                 if (colorSegmentsByPausePrint) pauseSegmentExtruder else currentExtruder
                             if (isExtrude) {
+                                insights.extrusion(layerIndex, lineNumber, currentExtruder, currentFeatureType)
                                 val extrudedMm = if (absoluteE) {
                                     (newE - eBefore).coerceAtLeast(0f)
                                 } else {
@@ -216,12 +240,20 @@ object GcodeParser {
                             }
                             totalMovesCount++
                             hasUnflushedMoves = true
-                            val shouldStore = if (useStride) {
+                            val shouldStore = if (liveExtrusionsOnly) {
+                                // Reserve one extrusion per remaining layer so alternating
+                                // travel/extrusion moves cannot produce a blank live view.
+                                if (isExtrude) extrusionCount++
+                                isExtrude && storedMovesCount < maxMoves &&
+                                    (currentMoves.isEmpty() || (extrusionCount % stride == 0 &&
+                                        storedMovesCount < maxMoves - (maxLayers - layerIndex - 1)))
+                            } else if (useStride) {
                                 totalMovesCount % stride == 0 && storedMovesCount < maxMoves
                             } else {
                                 storedMovesCount < maxMoves
                             }
                             if (shouldStore) {
+                                if (isExtrude) insights.storedExtrusion(layerIndex)
                                 storedMovesCount++
                                 currentMoves.add(GcodeMove(
                                     type = if (isExtrude) MoveType.EXTRUDE else MoveType.TRAVEL,
@@ -229,7 +261,8 @@ object GcodeParser {
                                     extruder = moveExtruder,
                                     featureType = currentFeatureType,
                                     lineNumber = lineNumber,
-                                    featureLabel = currentFeatureLabel
+                                    featureLabel = currentFeatureLabel,
+                                    requestedMmPerSecond = insights.feed,
                                 ))
                             }
                         }
@@ -242,11 +275,11 @@ object GcodeParser {
                 if (c0 == 'G' && cmdLen == 3 && l[start + 1] == '9' && l[start + 2] == '2') {
                     var pos = cmdEnd
                     while (pos < len) {
-                        while (pos < len && l[pos] == ' ') pos++
+                        while (pos < len && l[pos].isSeparator()) pos++
                         if (pos >= len || l[pos] == ';') break
                         val letter = l[pos++]
                         val valStart = pos
-                        while (pos < len && l[pos] != ' ' && l[pos] != ';') pos++
+                        while (pos < len && !l[pos].isSeparator() && l[pos] != ';') pos++
                         if (letter == 'E') lastE = parseGFloat(l, valStart, pos)
                     }
                     continue
@@ -288,7 +321,7 @@ object GcodeParser {
         }
 
         if (currentMoves.isNotEmpty() || hasUnflushedMoves) {
-            layers.add(GcodeLayer(layerIndex, currentZ, currentMoves.toList()))
+            finishLayer()
         }
 
         val hasComputedExtrusion = computedPerExtruderMm.any { it > 0f }
@@ -331,10 +364,29 @@ object GcodeParser {
             bedWidth = bedWidth,
             bedHeight = bedHeight,
             perExtruderFilamentMm = finalPerExtruderMm,
+            hasFilamentFooterOrder = !colorSegmentsByPausePrint && perExtruderMm.isNotEmpty(),
+            // A pause split changes the identities of rows. Never associate original footer
+            // masses with those rows or with compact tool-order fallback lengths.
+            perExtruderFilamentGrams = if (!colorSegmentsByPausePrint && perExtruderMm.isNotEmpty() &&
+                perExtruderGrams.size == perExtruderMm.size &&
+                perExtruderMm.indices.all { (perExtruderMm[it] > 0f) == (perExtruderGrams[it] > 0f) }
+            ) perExtruderGrams else emptyList(),
             wipeTowerFilamentMm = wipeTowerE,
             _totalMoves = totalMovesCount,
-            isPreviewSimplified = useStride
+            isPreviewSimplified = useStride || storedMovesCount < totalMovesCount,
+            insights = insights.build(),
+            klipperCommands = klipperCheck.findings(),
         )
+    }
+
+    /** Omit a malformed vector as a whole. Dropping a token would renumber the remaining tools. */
+    private fun parseFilamentVector(line: String, offset: Int): List<Float> {
+        if (line.length - offset > 8192) return emptyList()
+        val payload = line.substring(offset).trimStart()
+        if (!payload.startsWith('=')) return emptyList()
+        return payload.substring(1).split(',').map { token ->
+            token.trim().toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f } ?: return emptyList()
+        }
     }
 
     private fun startsWithAt(s: String, offset: Int, prefix: String): Boolean {
@@ -343,11 +395,14 @@ object GcodeParser {
         return true
     }
 
+    private fun Char.isSeparator() = this == ' ' || this == '\t'
+
     /** Parse a G-code float in s[start..<end] with no String allocation. */
     private fun parseGFloat(s: String, start: Int, end: Int): Float {
         var i = start
         var neg = false
         if (i < end && s[i] == '-') { neg = true; i++ }
+        else if (i < end && s[i] == '+') i++
         var intPart = 0L; var fracPart = 0L; var fracDiv = 1L; var inFrac = false
         while (i < end) {
             when (val c = s[i]) {

@@ -243,6 +243,8 @@ private fun resolveFilamentChip(
         }
     }
 
+    val edits by viewModel.filamentOverrides.collectAsState()
+    val edit = edits[slot - 1]
     val useFile = canonical != null && slot - 1 < canonicalSize
     return if (useFile) {
         val idx = slot - 1
@@ -250,9 +252,9 @@ private fun resolveFilamentChip(
         val mat = displayedMaterials.getOrNull(idx)?.first ?: "PLA"
         Triple(parseHexColor(hex), mat, "Filament $slot")
     } else {
-        val hex = activeColors.getOrNull(slot - 1) ?: ""
+        val hex = edit?.color ?: activeColors.getOrNull(slot - 1) ?: ""
         // `slot` is 1-based, preset.index is 0-based (pre-existing off-by-one fixed here).
-        val mat = presets.firstOrNull { it.index == slot - 1 }?.materialType ?: "PLA"
+        val mat = edit?.materialType ?: presets.firstOrNull { it.index == slot - 1 }?.materialType ?: "PLA"
         Triple(parseHexColor(hex), mat, "Filament $slot")
     }
 }

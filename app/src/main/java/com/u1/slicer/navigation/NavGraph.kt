@@ -74,7 +74,14 @@ fun U1NavGraph(
             val activeMachineProfile by viewModel.activeMachineProfile.collectAsState()
             val importedMixRecipe by viewModel.importedMixRecipeState.collectAsState()
             val mixRecipeSource by viewModel.mixRecipeSource.collectAsState()
+            val target by viewModel.effectiveSliceTarget.collectAsState()
+            val printer by viewModel.activePrinterForSlicing.collectAsState()
+            val project by viewModel.sourceConfig.collectAsState()
+            val flows = androidx.compose.runtime.remember(target, printer, activeMachineProfile, project, extruderPresets, filaments) {
+                viewModel.filamentFlows()
+            }
             FilamentScreen(
+                flows = flows,
                 expandProfilesByDefault = expandProfiles,
                 onExpandProfilesByDefault = viewModel::setExpandFilamentProfiles,
                 filaments = filaments,

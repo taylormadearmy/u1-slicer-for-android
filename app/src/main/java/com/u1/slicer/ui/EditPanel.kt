@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.u1.slicer.SlicerViewModel
 import com.u1.slicer.util.toFloatLenient
@@ -453,6 +455,7 @@ private fun ObjectRotationControl(
         objectIndex = objIdx,
         onChange = { viewModel.setObjectRotation(objIdx, pose.rotXDeg, pose.rotYDeg, it) },
     )
+    if (objIdx == 0) BedContactButton(viewModel, pose)
 }
 
 internal fun parseRotation(text: String): Float? =
@@ -460,46 +463,61 @@ internal fun parseRotation(text: String): Float? =
 
 internal fun stepRotation(value: Float, step: Int): Float = (value + step + 360f) % 360f
 
+/** Native Euler angles may be negative. Keep 360 when the user explicitly entered it. */
+internal fun displayRotation(value: Float): Float = when {
+    value == 0f -> 0f
+    value in 0f..360f -> value
+    else -> ((value.toDouble() % 360.0 + 360.0) % 360.0).toFloat() % 360f
+}
+
 @Composable
-private fun AxisSlider(
+internal fun AxisSlider(
     label: String,
     value: Float,
     objectIndex: Int,
     onChange: (Float) -> Unit,
 ) {
-    var draft by rememberSaveable(objectIndex, value) { mutableStateOf(value.toString()) }
+    val angleOnModel = displayRotation(value)
+    var draft by rememberSaveable(objectIndex, value) { mutableStateOf(angleOnModel.toString()) }
     val degrees = parseRotation(draft)
     var sliding by remember { mutableStateOf(false) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     fun commit(angle: Float) {
         draft = angle.toString()
-        if (angle != value) onChange(angle)
+        if (angle != angleOnModel) onChange(angle)
         focus.clearFocus()
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { commit(stepRotation(degrees ?: value, -90)) }) { Text("−90°") }
-        androidx.compose.material3.OutlinedTextField(
-            value = draft,
-            onValueChange = { draft = it },
-            label = { Text("$label (°)") },
-            singleLine = true,
-            isError = degrees == null,
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-            ),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { degrees?.let(::commit) }),
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = { commit(stepRotation(degrees ?: value, 90)) }) { Text("+90°") }
-    }
+    androidx.compose.material3.OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it },
+        label = { Text("$label (°)") },
+        singleLine = true,
+        isError = degrees == null,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+        ),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { degrees?.let(::commit) }),
+        modifier = Modifier.fillMaxWidth(),
+    )
     if (degrees == null) {
         Text("Enter 0 to 360 degrees", color = MaterialTheme.colorScheme.error)
-    } else if (!sliding && degrees != value) {
-        TextButton(onClick = { commit(degrees) }) { Text("Apply rotation") }
+    } else if (!sliding && degrees != angleOnModel) {
+        TextButton(onClick = { commit(degrees) }) { Text("Apply $label") }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(
+            onClick = { commit(stepRotation(degrees ?: angleOnModel, -90)) },
+            modifier = Modifier.semantics { contentDescription = "$label minus 90 degrees" },
+        ) { Text("−90°") }
+        TextButton(
+            onClick = { commit(stepRotation(degrees ?: angleOnModel, 90)) },
+            modifier = Modifier.semantics { contentDescription = "$label plus 90 degrees" },
+        ) { Text("+90°") }
     }
     Slider(
-        value = degrees ?: value,
+        modifier = Modifier.semantics { contentDescription = "$label in degrees" },
+        value = degrees ?: angleOnModel,
         onValueChange = {
             sliding = true
             draft = it.toString()

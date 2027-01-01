@@ -132,6 +132,8 @@ class U1NozzleViewModelTest {
             assertTrue("History G-code must survive cache cleanup", durable.isFile)
             val gcode = durable.readText()
             assertSetting(gcode, "nozzle_diameter", diameter)
+            assertSetting(gcode, "filament_max_volumetric_speed", if (diameter == 0.2f) 1.6f else 12f)
+            assertSetting(gcode, "filament_flow_ratio", 0.98f)
             assertSetting(gcode, "layer_height", diameter / 2)
             assertSetting(gcode, "initial_layer_print_height", diameter / 2)
             assertSetting(gcode, "outer_wall_line_width", diameter * 1.05f)

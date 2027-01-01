@@ -27,6 +27,14 @@ class TestCommandReceiverTest {
     }
 
     @Test
+    fun dumpDoesNotPrintPrinterCredentialsOrCameraUris() {
+        val src = source("src/main/java/com/u1/slicer/debug/TestCommandReceiver.kt")
+        for (sensitive in listOf("ActivePrinter: \$activePrinter", "PrinterUrl: \$printerUrl", "CameraState: \$cameraState")) {
+            assertTrue("Unsafe debug log $sensitive", !src.contains(sensitive))
+        }
+    }
+
+    @Test
     fun `debug receiver exposes bambu upload action`() {
         val src = source("src/main/java/com/u1/slicer/debug/TestCommandReceiver.kt")
         assertTrue(src.contains("ACTION_UPLOAD_BAMBU_PROJECT"))

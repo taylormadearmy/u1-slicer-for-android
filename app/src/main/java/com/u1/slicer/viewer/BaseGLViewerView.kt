@@ -30,6 +30,12 @@ abstract class BaseGLViewerView(context: Context) : GLSurfaceView(context) {
     }
 
     abstract val camera: Camera
+
+    fun zoomIn() {
+        camera.zoom(0.5)
+        markCameraChanged()
+        requestRender()
+    }
     var onCameraChanged: ((CameraViewState) -> Unit)? = null
     private var pendingCameraDispatch = false
 

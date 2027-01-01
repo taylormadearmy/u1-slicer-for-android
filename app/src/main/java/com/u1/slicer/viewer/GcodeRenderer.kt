@@ -90,6 +90,8 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
     var maxLayer = 0
         set(value) { field = value.coerceIn(0, (totalLayers - 1).coerceAtLeast(0)) }
     var showTravel = false
+    // Null for ordinary previews. A live position of -1 precedes the first layer.
+    @Volatile internal var liveThroughLayer: Int? = null
 
     internal val uploads = GcodeUploads()
     @Volatile var preserveCameraOnNextUpload = false
@@ -499,6 +501,9 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         GLES30.glUniform1i(shader.getUniformLocation("segment_index_tex"), 3)
 
         val instanceOffsetLoc = shader.getUniformLocation("instance_offset")
+        val futureLoc = shader.getUniformLocation("future_layer")
+        val through = liveThroughLayer ?: Int.MAX_VALUE
+        GLES30.glUniform1i(futureLoc, 0)
 
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
@@ -506,6 +511,7 @@ class GcodeRenderer(private val context: Context) : GLSurfaceView.Renderer {
         val min = minLayer.coerceIn(0, segmentLayerRanges.size - 1)
         val max = maxLayer.coerceIn(0, segmentLayerRanges.size - 1)
         for (i in min..max) {
+            if (i > through && (i == min || i - 1 == through)) GLES30.glUniform1i(futureLoc, 1)
             if (i >= segmentLayerRanges.size) break
             val range = segmentLayerRanges[i]
             if (range.segmentCount <= 0) continue

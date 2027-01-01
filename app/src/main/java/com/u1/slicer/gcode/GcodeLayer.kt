@@ -23,7 +23,8 @@ data class GcodeMove(
     val extruder: Int = 0,
     val featureType: Byte = FeatureType.OUTER_WALL,
     val lineNumber: Int = -1,
-    val featureLabel: String = ""
+    val featureLabel: String = "",
+    val requestedMmPerSecond: Float = 0f,
 )
 
 enum class MoveType {
@@ -55,7 +56,12 @@ data class ParsedGcode(
      * True when the parser used stride-based sampling to stay within [GcodeParser.DEFAULT_MAX_MOVES].
      * UI can show an informational toast so the user knows the preview is approximate.
      */
-    val isPreviewSimplified: Boolean = false
+    val isPreviewSimplified: Boolean = false,
+    val insights: PrintInsights? = null,
+    val klipperCommands: List<KlipperCommandFinding> = emptyList(),
+    /** Slicer-reported masses in the same file-index order as [perExtruderFilamentMm]. */
+    val perExtruderFilamentGrams: List<Float> = emptyList(),
+    val hasFilamentFooterOrder: Boolean = false,
 ) {
     val totalMoves: Int get() = if (_totalMoves >= 0) _totalMoves else layers.sumOf { it.moves.size }
 }

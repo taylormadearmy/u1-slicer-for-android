@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.u1.slicer.data.ExtruderPreset
+import com.u1.slicer.FilamentFlows
 import com.u1.slicer.data.FilamentProfile
 import com.u1.slicer.data.ImportedMixRecipeRowSummary
 import com.u1.slicer.data.MixedFilamentDefinitionSource
@@ -46,7 +47,7 @@ import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FilamentScreen(
+internal fun FilamentScreen(
     filaments: List<FilamentProfile>,
     onAdd: (FilamentProfile) -> Unit,
     onUpdate: (FilamentProfile) -> Unit,
@@ -68,6 +69,7 @@ fun FilamentScreen(
     onRevertToImportedMixRecipe: (() -> Unit)? = null,
     expandProfilesByDefault: Boolean = false,
     onExpandProfilesByDefault: (Boolean) -> Unit = {},
+    flows: FilamentFlows,
 ) {
     var showDialog by remember { mutableStateOf(false) }
     var editingFilament by remember { mutableStateOf<FilamentProfile?>(null) }
@@ -194,6 +196,7 @@ fun FilamentScreen(
     if (showDialog) {
         FilamentEditDialog(
             filament = editingFilament,
+            flows = flows,
             onSave = { profile ->
                 if (editingFilament != null) onUpdate(profile) else onAdd(profile)
                 showDialog = false
@@ -304,6 +307,8 @@ fun FilamentScreen(
                     FilamentCard(
                         filament = filament,
                         expandedByDefault = expandProfilesByDefault,
+                        flowDefault = flows.hint(filament.material, filament.id, ratio = false),
+                        ratioDefault = flows.hint(filament.material, filament.id, ratio = true),
                         onEdit = {
                             editingFilament = filament
                             showDialog = true
@@ -568,7 +573,9 @@ internal fun FilamentCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onApply: () -> Unit,
-    onSetDefault: () -> Unit
+    onSetDefault: () -> Unit,
+    flowDefault: String = "Printer profile",
+    ratioDefault: String = "Printer profile",
 ) {
     var expanded by rememberSaveable(filament.id, expandedByDefault) { mutableStateOf(expandedByDefault) }
     Card(
@@ -616,6 +623,8 @@ internal fun FilamentCard(
                     MiniStat("Nozzle", "${filament.nozzleTemp}\u00B0C")
                     MiniStat("Bed", "${filament.bedTemp}\u00B0C")
                 }
+                Text("Flow ratio  ${filament.flowRatio ?: ratioDefault}", style = MaterialTheme.typography.bodySmall)
+                Text("Max flow (mm³/s)  ${filament.maxVolumetricSpeed ?: flowDefault}", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -648,6 +657,7 @@ private fun MiniStat(label: String, value: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilamentEditDialog(
+    flows: FilamentFlows,
     filament: FilamentProfile?,
     onSave: (FilamentProfile) -> Unit,
     onDismiss: () -> Unit
@@ -678,7 +688,9 @@ private fun FilamentEditDialog(
     var chamberTemperature by remember { mutableStateOf(filament?.chamberTemperature?.toString() ?: "") }
     var filamentMinimalPurge by remember { mutableStateOf(filament?.filamentMinimalPurgeOnWipeTower?.toString() ?: "") }
 
-    val materials = listOf("PLA", "PETG", "ABS", "TPU", "ASA", "PA", "PVA")
+    val materials = listOf("PLA", "PETG", "ABS", "TPU", "ASA", "PA", "PVA", "PC")
+    val validRatio = flowRatio.isBlank() || flowRatio.toFloatLenient()?.let { it > 0f && it <= 2f } == true
+    val validSpeed = maxVolumetricSpeed.isBlank() || maxVolumetricSpeed.toFloatLenient()?.let { it.isFinite() && it > 0f } == true
     var materialExpanded by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
@@ -745,10 +757,19 @@ private fun FilamentEditDialog(
                 }
 
                 SectionLabel("Flow & limits")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OptionalDecimalField("Flow ratio", flowRatio, Modifier.weight(1f)) { flowRatio = it }
-                    OptionalDecimalField("Max vol. (mm\u00B3/s)", maxVolumetricSpeed, Modifier.weight(1f)) { maxVolumetricSpeed = it }
-                }
+                OptionalDecimalField("Max volumetric speed (mm³/s)", maxVolumetricSpeed, Modifier.fillMaxWidth(),
+                    flows.hint(material, filament?.id, ratio = false)) { maxVolumetricSpeed = it }
+                Text(
+                    when {
+                        !validSpeed -> "Enter a positive speed or leave blank."
+                        else -> "Leave blank to use the inherited value."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (validSpeed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                )
+                OptionalDecimalField("Flow ratio", flowRatio, Modifier.fillMaxWidth(),
+                    flows.hint(material, filament?.id, ratio = true)) { flowRatio = it }
+                if (!validRatio) Text("Enter a ratio above 0 and up to 2, or leave blank.", color = MaterialTheme.colorScheme.error)
                 OptionalDecimalField("Cost (per kg)", filamentCost, Modifier.fillMaxWidth()) { filamentCost = it }
 
                 SectionLabel("Cooling")
@@ -820,7 +841,7 @@ private fun FilamentEditDialog(
                     )
                     onSave(profile)
                 },
-                enabled = name.isNotBlank() && (chamberTemperature.isBlank() || chamberTemperature.toIntOrNull()?.let { it in 0..120 } == true)
+                enabled = validRatio && validSpeed && name.isNotBlank() && (chamberTemperature.isBlank() || chamberTemperature.toIntOrNull()?.let { it in 0..120 } == true)
             ) {
                 Text("Save")
             }
@@ -880,12 +901,13 @@ private fun OptionalNumberField(label: String, value: String, modifier: Modifier
 }
 
 @Composable
-private fun OptionalDecimalField(label: String, value: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+private fun OptionalDecimalField(label: String, value: String, modifier: Modifier = Modifier, hint: String? = null, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
-        placeholder = { Text("default") },
+        placeholder = if (hint == null) { { Text("default") } } else null,
+        supportingText = hint?.let { { Text("Inherited $it") } },
         modifier = modifier,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true

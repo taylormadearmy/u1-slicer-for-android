@@ -95,7 +95,10 @@ internal fun autoSuggestSideAwareMapping(
     val compatible = extruderPresets.filter { preset ->
         isBambuSlotCompatibleWithNozzle(requiredSide, slotNozzleRoutes[preset.index])
     }
-    compatible.ifEmpty { extruderPresets }
+    val candidates = compatible.ifEmpty { extruderPresets }
+    val loaded = candidates.filterNot { it.materialType.equals("Empty", ignoreCase = true) }
+    loaded.filter { it.materialType.equals(entry.materialType, ignoreCase = true) }
+        .ifEmpty { loaded.ifEmpty { candidates } }
         .minByOrNull { preset -> h2dUiColorDistance(entry.color, preset.color) }
         ?.index
         ?: 0
@@ -148,7 +151,7 @@ internal fun H2DNozzleAssignmentCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "Choose a physical nozzle for each filament. Auto picks a nozzle that can reach every toolpath; an impossible manual choice stops project generation.",
+                    "Auto picks a nozzle that can reach the whole path. Choose Left or Right only if that nozzle can reach it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

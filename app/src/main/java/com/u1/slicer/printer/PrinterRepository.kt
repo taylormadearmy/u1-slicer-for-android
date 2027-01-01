@@ -118,6 +118,9 @@ class PrinterRepository(
         printersRepo.update(
             active.copy(
                 moonrakerUrl = normalized,
+                apiKey = active.apiKey.takeIf {
+                    normalized == normalizePrintHostUrl(active.moonrakerUrl, active.hostType)
+                },
                 selectedWebcamUid = active.selectedWebcamUid.takeIf {
                     active.hostType == HostType.MOONRAKER &&
                         normalized == normalizePrintHostUrl(active.moonrakerUrl, active.hostType)

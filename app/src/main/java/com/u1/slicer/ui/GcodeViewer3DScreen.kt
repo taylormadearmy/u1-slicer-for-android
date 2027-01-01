@@ -199,7 +199,7 @@ fun GcodeViewer3DScreen(
                     Box(Modifier.align(Alignment.BottomCenter)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))) {
                         PreviewLayers(minLayer, maxLayer, displayLayerCount, gcodeLayerCount,
-                            parsedGcode.isPreviewSimplified) { lo, hi ->
+                            parsedGcode.isPreviewSimplified, parsedGcode) { lo, hi ->
                             minLayer = lo
                             maxLayer = hi
                             viewerView?.setLayerRange(lo, hi)

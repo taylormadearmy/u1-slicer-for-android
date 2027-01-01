@@ -70,9 +70,9 @@ fun PrinterWizardScreen(
             address = ""
         }
     }
-    var apiKey by remember(state.selectedVariant) { mutableStateOf("") }
-    var username by remember(state.selectedVariant) { mutableStateOf("") }
-    var password by remember(state.selectedVariant) { mutableStateOf("") }
+    var apiKey by remember(state.selectedVariant, state.connectionHostType, address) { mutableStateOf("") }
+    var username by remember(state.selectedVariant, state.connectionHostType, address) { mutableStateOf("") }
+    var password by remember(state.selectedVariant, state.connectionHostType, address) { mutableStateOf("") }
     var hostExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.saved) {
@@ -173,7 +173,7 @@ fun PrinterWizardScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            if (hostType == HostType.OCTOPRINT || hostType == HostType.PRUSALINK) {
+                            if (hostType == HostType.MOONRAKER || hostType == HostType.OCTOPRINT || hostType == HostType.PRUSALINK) {
                                 OutlinedTextField(
                                     value = apiKey,
                                     visualTransformation = PasswordVisualTransformation(),

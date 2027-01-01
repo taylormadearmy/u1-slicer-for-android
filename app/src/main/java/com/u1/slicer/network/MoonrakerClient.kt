@@ -22,14 +22,15 @@ import java.util.concurrent.TimeUnit
 class MoonrakerClient {
     private val TAG = "MoonrakerClient"
 
-    private val client = OkHttpClient.Builder()
+    private fun buildClient(apiKey: String?) = OkHttpClient.Builder()
+        .withMoonrakerAuth(baseUrl, apiKey)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
     // A redirect to a login page must never count as an accepted upload or command.
-    private val commandClient = client.newBuilder()
+    private fun buildCommandClient(client: OkHttpClient) = client.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -39,6 +40,15 @@ class MoonrakerClient {
         set(value) {
             field = normalizeUrl(value)
         }
+
+    private var client = buildClient(null)
+    private var commandClient = buildCommandClient(client)
+
+    internal fun configure(address: String, apiKey: String?) {
+        baseUrl = address
+        client = buildClient(apiKey)
+        commandClient = buildCommandClient(client)
+    }
 
     /**
      * Query every snapshot-capable Moonraker webcam. Each source keeps its own
@@ -155,8 +165,10 @@ class MoonrakerClient {
             var url = raw.trim()
             if (url.isBlank()) return ""
             // Add scheme if missing
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                url = "http://$url"
+            url = when {
+                url.startsWith("http://", ignoreCase = true) -> "http://" + url.substringAfter("://")
+                url.startsWith("https://", ignoreCase = true) -> "https://" + url.substringAfter("://")
+                else -> "http://$url"
             }
             // Add default Moonraker port if no port present
             try {
@@ -164,7 +176,10 @@ class MoonrakerClient {
                 if (uri.port == -1) {
                     // Insert :7125 before any path
                     val path = if (uri.rawPath.isNullOrEmpty()) "" else uri.rawPath
-                    url = "${uri.scheme}://${uri.host}:7125$path"
+                    // URI.host can be null for LAN names containing underscores.
+                    // Never turn an invalid name into a request for a host named "null".
+                    val host = uri.host ?: uri.rawAuthority?.takeIf { ':' !in it && '@' !in it }
+                    if (!host.isNullOrEmpty()) url = "${uri.scheme}://$host:7125$path"
                 }
             } catch (_: Exception) { /* keep as-is */ }
             return url.trimEnd('/')
@@ -201,11 +216,15 @@ class MoonrakerClient {
         }
         try {
             val request = Request.Builder().url(url("/server/info")).get().build()
-            val response = client.newCall(request).execute()
-            val ok = response.isSuccessful
-            val code = response.code
-            response.close()
-            if (ok) null else "HTTP $code — is Moonraker running on this address?"
+            client.newCall(request).execute().use { response ->
+                val code = response.code
+                when {
+                    code == 401 || code == 403 -> "HTTP $code — check the Moonraker API key in printer settings"
+                    !response.isSuccessful -> "HTTP $code — is Moonraker running on this address?"
+                    isMoonrakerInfo(response.body) -> null
+                    else -> "Expected Moonraker server information. Check the printer URL and port."
+                }
+            }
         } catch (e: java.net.ConnectException) {
             "Connection refused — check IP and port (Moonraker default: 7125)"
         } catch (e: java.net.SocketTimeoutException) {
@@ -216,6 +235,23 @@ class MoonrakerClient {
             Log.w(TAG, "Connection test failed: ${e.message}")
             e.message?.take(100) ?: "Connection failed"
         }
+    }
+
+    /** Web frontends and proxy login pages can return HTTP 200 for every path. */
+    private fun isMoonrakerInfo(body: ResponseBody?): Boolean {
+        if (body == null || body.source().request(1024L * 1024 + 1)) return false
+        val envelope = try {
+            JSONObject(body.string())
+        } catch (_: org.json.JSONException) {
+            return false
+        }
+        if (!envelope.isNull("error")) return false
+        val info = envelope.optJSONObject("result") ?: return false
+        // Klippy can be disconnected while Moonraker itself is healthy.
+        return info.opt("klippy_connected") is Boolean ||
+            !(info.opt("klippy_state") as? String).isNullOrBlank() ||
+            !(info.opt("moonraker_version") as? String).isNullOrBlank() ||
+            (info.optJSONArray("api_version")?.length() ?: 0) > 0
     }
 
     /**
@@ -275,34 +311,33 @@ class MoonrakerClient {
             val heaterBed = result.optJSONObject("heater_bed")
             val extruder = result.optJSONObject("extruder")
 
-            // Parse extruders 1-3
-            val extruders = mutableListOf<ExtruderStatus>()
-            extruder?.let {
-                extruders.add(ExtruderStatus(0,
-                    it.optDouble("temperature", 0.0).toFloat(),
-                    it.optDouble("target", 0.0).toFloat(),
-                    it.optDouble("target", 0.0) > 0
-                ))
-            }
-            for (i in 1..3) {
-                result.optJSONObject("extruder$i")?.let {
-                    extruders.add(ExtruderStatus(i,
-                        it.optDouble("temperature", 0.0).toFloat(),
-                        it.optDouble("target", 0.0).toFloat(),
-                        it.optDouble("target", 0.0) > 0
-                    ))
-                }
+            val extruders = (0..3).mapNotNull { i ->
+                val head = (if (i == 0) extruder else result.optJSONObject("extruder$i"))
+                    ?: return@mapNotNull null
+                val target = head.optDouble("target", 0.0)
+                ExtruderStatus(
+                    index = i,
+                    temp = head.optDouble("temperature", 0.0).toFloat(),
+                    target = target.toFloat(),
+                    active = target > 0,
+                    maintenance = parseToolheadMaintenance(head),
+                )
             }
 
             // Prefer virtual_sdcard.progress — it tracks actual file read position and
             // stays accurate throughout the print.  print_stats.progress can stick at 0
             // on some Moonraker/Klipper builds (B33).  Fall back to print_stats.progress
             // if virtual_sdcard is absent (older firmware).
-            val progress = (virtualSdcard?.optDouble("progress")
-                ?: printStats?.optDouble("progress"))?.toFloat() ?: 0f
+            val progress = (virtualSdcard?.optDouble("progress")?.takeIf { it.isFinite() }
+                ?: printStats?.optDouble("progress")?.takeIf { it.isFinite() })?.toFloat() ?: 0f
+            val fileSize = virtualSdcard?.opt("file_size")?.toString()?.toLongOrNull()?.takeIf { it > 0 }
+            val filePosition = virtualSdcard?.opt("file_position")?.toString()?.toLongOrNull()
+                ?.takeIf { it >= 0 && (fileSize == null || it <= fileSize) }
             PrinterStatus(
                 state = printStats?.optString("state", "standby") ?: "standby",
                 progress = progress,
+                filePosition = filePosition,
+                fileSize = fileSize,
                 filename = printStats?.optString("filename", "") ?: "",
                 printDuration = printStats?.optDouble("print_duration", 0.0)?.toFloat() ?: 0f,
                 filamentUsed = printStats?.optDouble("filament_used", 0.0)?.toFloat() ?: 0f,

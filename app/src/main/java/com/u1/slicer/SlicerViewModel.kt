@@ -25,6 +25,7 @@ import com.u1.slicer.bambu.ThreeMfPlate
 import com.u1.slicer.data.ExtruderPreset
 import com.u1.slicer.data.FilamentLibraryEntry
 import com.u1.slicer.data.FilamentProfile
+import com.u1.slicer.data.FilamentNozzleChoice
 import com.u1.slicer.data.upsertLibraryProfile
 import com.u1.slicer.data.MixedFilamentDefinitionSource
 import com.u1.slicer.data.MixedFilamentManager
@@ -220,6 +221,7 @@ internal fun buildExplicitBambuProfileOverrides(
         )
     }
 
+    keys.addAll(listOf(FLOW_SPEED, FLOW_RATIO))
     val result = profileOverrides.filterKeys { it in keys }.toMutableMap()
     if (overrides.bedTemp.mode != OverrideMode.USE_FILE) {
         val value = profileOverrides["bed_temperature"] ?: return result
@@ -424,7 +426,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value is SlicerState.SliceComplete) _sliceStale.value = true
         markSessionDirty()
     }
-    private val activePrinterForSlicing = printersRepo.activePrinter.stateIn(
+    internal val activePrinterForSlicing = printersRepo.activePrinter.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
         null,
@@ -567,9 +569,14 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     ) { parsed, canonical, _, _, _ ->
         val sourceIndex = genericSingleNozzleSourceFileIndex()
         if (parsed != null && canonical != null && sourceIndex != null) {
-            parsed.copy(perExtruderFilamentMm = com.u1.slicer.slice.alignSingleNozzleFilamentUsage(
-                parsed.perExtruderFilamentMm, sourceIndex, canonical.size,
-            ))
+            parsed.copy(
+                perExtruderFilamentMm = com.u1.slicer.slice.alignSingleNozzleFilamentUsage(
+                    parsed.perExtruderFilamentMm, sourceIndex, canonical.size,
+                ),
+                perExtruderFilamentGrams = com.u1.slicer.slice.alignSingleNozzleFilamentUsage(
+                    parsed.perExtruderFilamentGrams, sourceIndex, canonical.size,
+                ),
+            )
         } else parsed
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -843,7 +850,11 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
     //   - materialType = "PLA"/"PETG"/etc.; null when user hasn't overridden
     // Defaults fall back to the file's canonical list (3MF) or printer-loaded
     // data (STL). Overrides will drive slicing in Phase 2.6c.
-    data class FilamentOverride(val color: String? = null, val materialType: String? = null)
+    data class FilamentOverride(
+        val color: String? = null,
+        val materialType: String? = null,
+        val nozzleChoice: FilamentNozzleChoice? = null,
+    )
     private val _filamentOverrides = MutableStateFlow<Map<Int, FilamentOverride>>(emptyMap())
     val filamentOverrides: StateFlow<Map<Int, FilamentOverride>> = _filamentOverrides.asStateFlow()
 
@@ -871,14 +882,26 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         setFilamentMaterialOverride(displayedFilamentFileIndices().getOrElse(row) { row }, materialType)
     }
 
+    fun setDisplayedFilamentNozzleChoice(row: Int, profile: FilamentProfile) {
+        val index = displayedFilamentFileIndices().getOrElse(row) { row }
+        val choice = FilamentNozzleChoice(profile)
+        if (choice.usableOn(activeMachineProfile.value.maxNozzleTemperatureC)) {
+            setFilamentMaterialOverride(index, profile.material, choice)
+        }
+    }
+
     fun setDisplayedFilamentColorOverride(row: Int, color: String?) {
         setFilamentColorOverride(displayedFilamentFileIndices().getOrElse(row) { row }, color)
     }
 
-    fun setFilamentMaterialOverride(fileIndex: Int, materialType: String?) {
+    fun setFilamentMaterialOverride(
+        fileIndex: Int,
+        materialType: String?,
+        nozzleChoice: FilamentNozzleChoice? = null,
+    ) {
         val current = _filamentOverrides.value
         val existing = current[fileIndex] ?: FilamentOverride()
-        val next = existing.copy(materialType = materialType)
+        val next = existing.copy(materialType = materialType, nozzleChoice = nozzleChoice)
         _filamentOverrides.value = if (next.color == null && next.materialType == null) {
             current - fileIndex
         } else {
@@ -2418,7 +2441,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         activePrinterForSlicing,
     ) { info, overrides, _, _ ->
         val base = info?.detectedColors.orEmpty()
-        if (base.isEmpty()) return@combine emptyList()
+        if (base.isEmpty()) return@combine listOfNotNull(overrides[0]?.color)
         if (overrides.isEmpty()) return@combine base
         val fileIndices = displayedFilamentFileIndices()
         base.mapIndexed { i, color -> overrides[fileIndices.getOrElse(i) { i }]?.color ?: color }
@@ -2455,6 +2478,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             colorMapping = mapping,
             presets = presets,
             filamentLibrary = lib,
+            nozzleChoices = overrides.nozzleChoices(),
         )
         types.zip(temps)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -5770,6 +5794,29 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private val flowCatalogue by lazy {
+        FlowCatalogue(getApplication<Application>().assets.open("filament-flow.tsv"))
+    }
+
+    internal fun filamentFlows(): FilamentFlows {
+        val target = effectiveSliceTarget.value
+        val machine = activeMachineProfile.value
+        val diameter = when {
+            target.family == SliceTargetFamily.BAMBU -> activePrinterForSlicing.value?.bambu?.nozzleDiameter ?: 0.4f
+            // Mixed tool sizes are rejected at slice time. Keep the editor available meanwhile.
+            target == SlicerTarget.SnapmakerU1 -> try { u1DiameterForSlice() }
+                catch (_: IllegalArgumentException) { activePrinterForSlicing.value?.u1Nozzles?.diametersMm?.minOrNull() ?: 0.4f }
+            else -> machine.nozzleDiameter
+        }
+        val name = when {
+            target.family == SliceTargetFamily.BAMBU ->
+                requireNotNull(com.u1.slicer.bambu.bambuMachineProfileFor(target, diameter)).printerSettingsId
+            target == SlicerTarget.SnapmakerU1 -> "Snapmaker U1 ($diameter nozzle)"
+            else -> machine.displayName
+        }
+        return FilamentFlows(flowCatalogue, name, diameter, _sourceConfig.value.orEmpty(), extruderPresets.value, filaments.value)
+    }
+
     private fun buildProfileOverrides(
         cfg: SliceConfig,
         slotCount: Int,
@@ -5868,7 +5915,13 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
             hasSourceConfig = hasSourceConfig,
             filamentTypes = finalTypes,
             nozzleTemps = finalTemps,
+            initialNozzleTemps = canonicalList?.takeIf { finalTypes.any { type -> type.equals("PC", true) } }
+                ?.let { buildPerFilamentTypeAndTemp(it, _filamentOverrides.value, originalPresets, firstLayer = true).second },
+            nozzleChoices = _filamentOverrides.value.nozzleChoices(),
             filamentColours = finalColours,
+        ) + filamentFlows().settings(
+            List(filamentCount) { finalTypes.getOrNull(it) ?: cfg.filamentType },
+            _filamentOverrides.value, usedSlots,
         ) + com.u1.slicer.slice.materialChamberOverrides(
             _sourceConfig.value.orEmpty(),
             if (effectiveSliceTarget.value.family == SliceTargetFamily.BAMBU) {
@@ -5898,12 +5951,15 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
         canonical: com.u1.slicer.data.CanonicalFilamentList,
         overrides: Map<Int, FilamentOverride>,
         presets: List<ExtruderPreset>,
+        firstLayer: Boolean = false,
     ): Pair<List<String>, List<Int>> = com.u1.slicer.data.resolvePerFilamentTypeAndTemp(
         canonical = canonical,
+        firstLayer = firstLayer,
         overrides = overrides.mapValues { (_, ov) -> ov.color to ov.materialType },
         colorMapping = _colorMapping.value,
         presets = presets,
         filamentLibrary = filaments.value,
+        nozzleChoices = overrides.nozzleChoices(),
     )
 
     /**
@@ -6369,6 +6425,9 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val machineForSlice = printerForSlice?.let(machineProfilesRepo::activeFor)
                     ?: machineProfilesRepo.builtInU1()
+                require(_filamentOverrides.value.nozzleChoices().values.all { it.usableOn(machineForSlice.maxNozzleTemperatureC) }) {
+                    "Check the saved filament material and nozzle temperatures for this printer (maximum ${machineForSlice.maxNozzleTemperatureC}°C)."
+                }
                 val genericSourceTuning = _sourceConfig.value.orEmpty() + activeProcessProfile.value?.keys.orEmpty()
                 val genericSourceInfo = _fileThreeMfInfo ?: sourceModelInfo ?: _threeMfInfo.value
                 val genericRemap = if (genericMachineForSlice != null && genericSourceInfo != null) {
@@ -6676,7 +6735,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 val mi = lastModelInfo
                 val artifactFilamentColours = extruderPresets.value
                     .sortedBy { it.index }
-                    .map { it.color }
+                    .mapIndexed { index, preset -> _filamentOverrides.value[index]?.color ?: preset.color }
                     .ifEmpty { listOf("#FFFFFF") }
                 val targetMachineConfig = resolveActiveMachineSliceConfig(target, machineForSlice, _config.value, genericMachineForSlice)
                 val targetBedSizeX = genericMachineForSlice?.printableWidth ?: targetMachineConfig.bedSizeX
@@ -6881,7 +6940,7 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                         filaments = filaments.value
                     ))
                 }
-                val targetAwareSliceConfig = resolveActiveMachineSliceConfig(
+                val machineSliceConfig = resolveActiveMachineSliceConfig(
                     target = target,
                     profile = machineForSlice,
                     base = sliceConfig,
@@ -6889,11 +6948,28 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 if (target.family == SliceTargetFamily.GENERIC) _sliceMixToolSpace.value = false
                 val profileOverrides = buildProfileOverrides(
-                    targetAwareSliceConfig,
-                    targetAwareSliceConfig.extruderCount,
+                    machineSliceConfig,
+                    machineSliceConfig.extruderCount,
                     toolRemapSlots,
                     hasSourceConfig = _sourceConfig.value != null,
                     canonical = if (target.family == SliceTargetFamily.GENERIC) getCanonicalFilamentList() else null,
+                )
+                // F91 (2026-05-25): populate per-extruder SliceConfig fields from the user's
+                // filament library so native applies them even when the slice bypasses
+                // ProfileEmbedder (raw STL). buildFilamentLibraryArrays inspects the active
+                // printer's extruder presets and looks up each linked FilamentProfile.
+                val filamentArrays = buildFilamentLibraryArrays(
+                    slotCount = machineSliceConfig.extruderCount.coerceAtLeast(1),
+                    usedSlots = toolRemapSlots,
+                    presets = extruderPresets.value,
+                    filaments = filaments.value,
+                )
+                val prepareEdits = _filamentOverrides.value
+                val targetAwareSliceConfig = applyPrepareNozzleTemperatures(
+                    machineSliceConfig.copy(filamentNozzleTempInitialLayers = filamentArrays.nozzleTempInitialLayers),
+                    prepareEdits,
+                    singleSourceIndex = if (genericMachineForSlice?.extruderCount == 1)
+                        (genericRemap.keys.singleOrNull() ?: 1) - 1 else null,
                 )
                 diagnostics.recordEvent(
                     "slice_started",
@@ -6966,20 +7042,12 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         targetAwareSliceConfig.machineStartGcode to targetAwareSliceConfig.machineEndGcode
                     }
-                // F91 (2026-05-25): populate per-extruder SliceConfig fields from the user's
-                // filament library so native applies them even when the slice bypasses
-                // ProfileEmbedder (raw STL). buildFilamentLibraryArrays inspects the active
-                // printer's extruder presets and looks up each linked FilamentProfile.
-                val filamentArrays = buildFilamentLibraryArrays(
-                    slotCount = targetAwareSliceConfig.extruderCount.coerceAtLeast(1),
-                    usedSlots = toolRemapSlots,
-                    presets = extruderPresets.value,
-                    filaments = filaments.value,
-                )
                 // M3-A Task 7: inject the full-spectrum mix recipe into the JNI config.
                 // serialize() is cheap (iterates a small in-memory list) and must run here —
                 // immediately before native.slice() — so it captures any row added after
                 // the last config change.
+                val flowStart = if (genericMachineForSlice?.extruderCount == 1)
+                    (genericRemap.keys.singleOrNull() ?: 1) - 1 else 0
                 val jniSliceConfig = targetAwareSliceConfig.copy(
                     layerHeight = if (ov.layerHeight.mode == OverrideMode.OVERRIDE ||
                         (u1NozzleDiameter != null && u1NozzleDiameter != 0.4f && sourceModelFile == null))
@@ -6987,8 +7055,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     ironingType = resolveNativeIroningType(ov.ironing),
                     machineStartGcode = jniMachineStartGcode,
                     machineEndGcode = jniMachineEndGcode,
-                    filamentFlowRatios = filamentArrays.flowRatios,
-                    filamentMaxVolumetricSpeeds = filamentArrays.maxVolumetricSpeeds,
+                    filamentFlowRatios = profileOverrides.nativeFlow(FLOW_RATIO, targetAwareSliceConfig.extruderCount, flowStart),
+                    filamentMaxVolumetricSpeeds = profileOverrides.nativeFlow(FLOW_SPEED, targetAwareSliceConfig.extruderCount, flowStart),
                     filamentFanMinSpeeds = filamentArrays.fanMinSpeeds,
                     filamentFanMaxSpeeds = filamentArrays.fanMaxSpeeds,
                     filamentOverhangFanSpeeds = filamentArrays.overhangFanSpeeds,
@@ -7000,7 +7068,6 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                     filamentEnablePressureAdvance = filamentArrays.enablePressureAdvance,
                     filamentPressureAdvances = filamentArrays.pressureAdvances,
                     filamentMinimalPurgeOnWipeTower = filamentArrays.minimalPurgeOnWipeTower,
-                    filamentNozzleTempInitialLayers = filamentArrays.nozzleTempInitialLayers,
                     filamentBedTempInitialLayers = filamentArrays.bedTempInitialLayers,
                     filamentCosts = filamentArrays.costs,
                     // C-1 part B: serialize MUST be called with the PHYSICAL filament base
@@ -7110,6 +7177,8 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                         // rows disagree (PLA at slot 0 but 235°C at slot 0, vs PETG at slot 2).
                         val ftTypes: List<String>
                         val ntTemps: List<Int>
+                        val initialTemps: List<Int>
+                        val choices = prepareEdits.nozzleChoices()
                         if (
                             canonicalForPatch != null &&
                             !(canonicalForPatch.size <= 1 && supportDrivenSlotCount > canonicalForPatch.size)
@@ -7117,22 +7186,26 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                             val padTo = maxOf(canonicalForPatch.size, supportDrivenSlotCount)
                             ftTypes = resolveFilamentTypesForHeaderPatch(
                                 canonical = canonicalForPatch,
-                                overrides = _filamentOverrides.value
+                                overrides = prepareEdits
                                     .mapValues { (_, ov) -> ov.color to ov.materialType },
                                 colorMapping = _colorMapping.value,
                                 presets = basePresets,
                                 filamentLibrary = filaments.value,
                                 padTo = padTo,
                             )
-                            ntTemps = resolveNozzleTempsForHeaderPatch(
+                            fun headerTemps(firstLayer: Boolean) = resolveNozzleTempsForHeaderPatch(
                                 canonical = canonicalForPatch,
-                                overrides = _filamentOverrides.value
+                                overrides = prepareEdits
                                     .mapValues { (_, ov) -> ov.color to ov.materialType },
                                 colorMapping = _colorMapping.value,
                                 presets = basePresets,
                                 filamentLibrary = filaments.value,
                                 padTo = padTo,
+                                nozzleChoices = choices,
+                                firstLayer = firstLayer,
                             )
+                            ntTemps = headerTemps(false)
+                            initialTemps = headerTemps(true)
                         } else {
                             // B105: for non-canonical files (STL, generic 3MF) emit only the
                             // materials for the physically-used slots. Using all 4 presets
@@ -7145,25 +7218,22 @@ class SlicerViewModel(application: Application) : AndroidViewModel(application) 
                             val usedSlotsForPatch = toolRemapSlots
                                 ?: _colorMapping.value?.distinct()?.sorted()
                                 ?: listOf(_selectedExtruder.value)
-                            val nonCanonicalOverride0 = _filamentOverrides.value[0]
-                            ftTypes = applyNonCanonicalOverride(
-                                slotTypes = resolveNonCanonicalHeaderPatchTypes(usedSlotsForPatch, basePresets),
-                                slotTemps = resolveNonCanonicalHeaderPatchTemps(
-                                    usedSlotsForPatch, basePresets, filaments.value
-                                ),
-                                override = nonCanonicalOverride0,
-                            ).first
-                            ntTemps = applyNonCanonicalOverride(
-                                slotTypes = resolveNonCanonicalHeaderPatchTypes(usedSlotsForPatch, basePresets),
-                                slotTemps = resolveNonCanonicalHeaderPatchTemps(
-                                    usedSlotsForPatch, basePresets, filaments.value
-                                ),
-                                override = nonCanonicalOverride0,
+                            val nonCanonicalOverride0 = prepareEdits[0]
+                            val slotTypes = resolveNonCanonicalHeaderPatchTypes(usedSlotsForPatch, basePresets)
+                            val slotTemps = resolveNonCanonicalHeaderPatchTemps(
+                                usedSlotsForPatch, basePresets, filaments.value
+                            )
+                            val resolved = applyNonCanonicalOverride(slotTypes, slotTemps, nonCanonicalOverride0)
+                            ftTypes = resolved.first
+                            ntTemps = resolved.second
+                            initialTemps = if (choices.isEmpty()) ntTemps else applyNonCanonicalOverride(
+                                slotTypes, slotTemps, nonCanonicalOverride0, firstLayer = true,
                             ).second
                         }
                         val ftPatched = fixFilamentTypeHeader(result.gcodePath, ftTypes)
-                        val ntPatched = fixNozzleTemperatureHeader(result.gcodePath, ntTemps)
+                        val ntPatched = fixNozzleTemperatureHeader(result.gcodePath, ntTemps, initialTemps)
                         if (target == SlicerTarget.SnapmakerU1) {
+                            com.u1.slicer.gcode.omitU1MarlinLimits(File(result.gcodePath))
                             com.u1.slicer.gcode.U1TopCover.apply(File(result.gcodePath), ftTypes)
                         }
                         Log.i("SlicerVM", "B63 filament_type patch: $ftPatched (types=$ftTypes)")
@@ -9854,6 +9924,8 @@ internal fun buildProfileOverridesImpl(
     filamentTypes: List<String>? = null,
     nozzleTemps: List<Int>? = null,
     filamentColours: List<String>? = null,
+    nozzleChoices: Map<Int, FilamentNozzleChoice> = emptyMap(),
+    initialNozzleTemps: List<Int>? = null,
 ): Map<String, Any> {
     // Phase 2 §4 Step 2 — `slotCount` is the number of physical extruder
     // slots used (capped at 4 for U1); `filamentCount` is the file's
@@ -9952,7 +10024,9 @@ internal fun buildProfileOverridesImpl(
         "seam_position" to seamPosition,
         "travel_speed" to cfg.travelSpeed.toString(),
         "nozzle_temperature" to temps,
-        "nozzle_temperature_initial_layer" to temps.toMutableList(),
+        "nozzle_temperature_initial_layer" to temps.mapIndexed { i, temp ->
+            (nozzleChoices[i]?.firstLayerTemperature ?: initialNozzleTemps?.getOrNull(i))?.toString() ?: temp
+        },
         "bed_temperature" to mutableListOf(bedTemp.toString()),
         "bed_temperature_initial_layer" to mutableListOf(bedTemp.toString()),
         "brim_width" to brimWidth.toString(),
@@ -10118,6 +10192,7 @@ internal fun resolveMixedFilamentDefinitionsForSlice(
 
 /** Returns a sensible nozzle temperature default for a given material type string. */
 internal fun nozzleTempDefaultForMaterial(material: String): Int = when (material.uppercase()) {
+    "PC" -> defaultPcNozzle.temperature
     "PETG" -> 235; "ABS" -> 270; "ASA" -> 260; "PA" -> 260; "TPU" -> 225; "PVA" -> 210; else -> 220
 }
 
@@ -10633,6 +10708,7 @@ internal fun applyNonCanonicalOverride(
     slotTypes: List<String>,
     slotTemps: List<Int>,
     override: SlicerViewModel.FilamentOverride?,
+    firstLayer: Boolean = false,
 ): Pair<List<String>, List<Int>> {
     val newType = override?.materialType
     if (newType == null || slotTypes.isEmpty()) {
@@ -10640,7 +10716,10 @@ internal fun applyNonCanonicalOverride(
     }
     val overriddenTypes = listOf(newType) + slotTypes.drop(1)
     val overriddenTemps = if (slotTemps.isNotEmpty()) {
-        listOf(nozzleTempDefaultForMaterial(newType)) + slotTemps.drop(1)
+        val choice = override.nozzleChoice?.takeIf { it.material == newType }
+            ?: defaultPcNozzle.takeIf { newType.equals("PC", true) }
+        val selected = if (firstLayer) choice?.firstLayerTemperature else choice?.temperature
+        listOf(selected ?: nozzleTempDefaultForMaterial(newType)) + slotTemps.drop(1)
     } else {
         slotTemps
     }
@@ -10674,6 +10753,8 @@ internal fun resolveNozzleTempsForHeaderPatch(
     presets: List<ExtruderPreset>,
     filamentLibrary: List<FilamentProfile>,
     padTo: Int = canonical.size,
+    nozzleChoices: Map<Int, FilamentNozzleChoice> = emptyMap(),
+    firstLayer: Boolean = false,
 ): List<Int> {
     val resolved = com.u1.slicer.data.resolvePerFilamentTypeAndTemp(
         canonical = canonical,
@@ -10681,6 +10762,8 @@ internal fun resolveNozzleTempsForHeaderPatch(
         colorMapping = colorMapping,
         presets = presets,
         filamentLibrary = filamentLibrary,
+        nozzleChoices = nozzleChoices,
+        firstLayer = firstLayer,
     ).second
 
     if (!colorMapping.isNullOrEmpty()) {
@@ -10752,13 +10835,15 @@ internal fun resolveNonCanonicalHeaderPatchTemps(
  * OrcaSlicer's `ConfigOptionInts::serialize` emits comma-separated values for
  * integer vector options (vs semicolons for string vectors like filament_type).
  *
- * Both `nozzle_temperature` and `nozzle_temperature_initial_layer` are patched
- * with the same array because B110's source mismatch is the slot-indexing
- * convention, not a per-line difference between layer 1 and layer 2+.
+ * Keep both lines in physical-slot order, including separate saved first-layer settings.
  *
  * @return true if at least one of the two header lines was found and replaced.
  */
-internal fun fixNozzleTemperatureHeader(gcodePath: String, temps: List<Int>): Boolean {
+internal fun fixNozzleTemperatureHeader(
+    gcodePath: String,
+    temps: List<Int>,
+    initialTemps: List<Int> = temps,
+): Boolean {
     if (temps.isEmpty()) return false
     val file = java.io.File(gcodePath)
     if (!file.exists()) return false
@@ -10776,7 +10861,7 @@ internal fun fixNozzleTemperatureHeader(gcodePath: String, temps: List<Int>): Bo
                             foundMain = true
                         }
                         !foundInitial && line.startsWith("; nozzle_temperature_initial_layer = ") -> {
-                            writer.write("; nozzle_temperature_initial_layer = $replacement")
+                            writer.write("; nozzle_temperature_initial_layer = ${initialTemps.joinToString(",")}")
                             foundInitial = true
                         }
                         else -> writer.write(line)

@@ -49,6 +49,28 @@ class FilamentMappingLayoutTest {
     @Test fun uploadGenericNarrowPhone() = checkPhone("upload")
     @Test fun physicalSlotsNarrowPhone() = checkPhone("physical")
 
+    @Test fun h2dPetgDoesNotTreatFirstBlackPlaTrayAsSliceMaterial() = checkBlackTrays("PETG")
+    @Test fun h2dPcDoesNotTreatFirstBlackPlaTrayAsSliceMaterial() = checkBlackTrays("PC")
+
+    private fun checkBlackTrays(material: String) {
+        val filament = CanonicalFilamentList(listOf(FilamentEntry(0, "#000000", material, FilamentSource.STL_DEFAULT)))
+        val pla = defaultExtruderPresets().first().copy(index = 0, color = "#000000", materialType = "PLA", displayLabel = "AMS 1 / 1")
+        val matching = pla.copy(index = 9, materialType = material, displayLabel = "AMS 3 / 2")
+        compose.setContent {
+            MaterialTheme {
+                FilamentMappingDialog(filament, listOf(pla, matching),
+                    requiredNozzleSides = listOf(NozzleSide.LEFT),
+                    slotNozzleRoutes = listOf(0, 9).associateWith { BambuSlotNozzleRoute(NozzleSide.LEFT) },
+                    sliceTimeMaterials = listOf(material), onConfirm = {}, onDismiss = {})
+            }
+        }
+        compose.onNodeWithText("AMS 3 / 2 · $material · Left").assertIsDisplayed()
+        compose.onNodeWithText("Sliced as", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("AMS 3 / 2 · $material · Left").performClick()
+        compose.onNodeWithText("AMS 1 / 1 · PLA · Left").performClick()
+        compose.onNodeWithText("Sliced as $material but slot has PLA", substring = true).assertIsDisplayed()
+    }
+
     private fun checkPhone(mode: String, side: NozzleSide = NozzleSide.UNKNOWN) {
         val list = CanonicalFilamentList(listOf(FilamentEntry(0, "#9D2235", "PLA", FilamentSource.FILE_COLOUR)))
         val physical = mode == "physical"

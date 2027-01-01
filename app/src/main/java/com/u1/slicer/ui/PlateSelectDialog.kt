@@ -8,7 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,14 +55,13 @@ fun PlateSelectDialog(
             Icon(Icons.Default.Layers, null, tint = MaterialTheme.colorScheme.primary)
         },
         title = {
-            Text("Select Plate", fontWeight = FontWeight.Bold)
+            Text("Select Plate (${plates.size})", fontWeight = FontWeight.Bold)
         },
         text = {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(plates) { plate ->
-                    val plateIndex = plates.indexOf(plate)
+                itemsIndexed(plates) { plateIndex, plate ->
                     val color = plateColors[plateIndex % plateColors.size]
                     val objectsOnPlate = info?.objects?.filter { obj ->
                         plate.objectIds.contains(obj.objectId)
@@ -94,7 +93,7 @@ fun PlateSelectDialog(
                                         fontSize = 16.sp
                                     )
                                     Text(
-                                        "${plate.objectIds.size} object(s)",
+                                        if (plate.objectIds.size == 1) "1 object" else "${plate.objectIds.size} objects",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                     )
@@ -198,8 +197,8 @@ private fun PlateThumbnail(
     if (bitmap != null) {
         Image(
             bitmap = bitmap,
-            contentDescription = plate.name,
-            modifier = modifier,
+            contentDescription = null,
+            modifier = modifier.background(Color(0xFF737E90), RoundedCornerShape(8.dp)).padding(4.dp),
             contentScale = ContentScale.Fit
         )
         return
@@ -312,13 +311,14 @@ internal fun derivePlateFilamentIndices(
  * number. Mirrors the per-object view in desktop Bambu Studio /
  * OrcaSlicer.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilamentIndicatorChips(
     filamentIndices: List<Int>,
     detectedColors: List<String>,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(

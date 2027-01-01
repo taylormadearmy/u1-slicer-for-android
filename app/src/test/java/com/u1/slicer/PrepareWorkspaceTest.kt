@@ -3,12 +3,19 @@ package com.u1.slicer
 import com.u1.slicer.data.*
 import com.u1.slicer.ui.printer.hasBetaSupport
 import com.u1.slicer.ui.ObjectSelection
+import com.u1.slicer.ui.displayRotation
 import com.u1.slicer.ui.parseRotation
 import com.u1.slicer.ui.stepRotation
 import org.junit.Assert.*
 import org.junit.Test
 
 class PrepareWorkspaceTest {
+    @Test fun nicknameEndingInFullModelDoesNotRepeatIt() {
+        val printer = Printer("1", "Lab Snapmaker U1")
+        assertEquals("Lab Snapmaker U1",
+            prepareMachine(printer, "Snapmaker U1", 0.4f, false, true).name)
+    }
+
     @Test fun betaBadgeFollowsMachineIdentityInsteadOfNickname() {
         assertFalse(Printer("a", "Garage").hasBetaSupport())
         assertTrue(Printer("b", "Snapmaker", machineProfileId = "other").hasBetaSupport())
@@ -93,6 +100,15 @@ class PrepareWorkspaceTest {
         assertEquals(listOf(0, 1, 2), prepareScaleTargets(1, 3, false, true))
         assertEquals(listOf(1), prepareScaleTargets(1, 3, true, true))
         assertEquals(listOf(1), prepareScaleTargets(1, 3, false, false))
+    }
+
+    @Test fun nativeEulerAnglesFitRotationEditorWithoutChangingTypedRange() {
+        assertEquals(270f, displayRotation(-90f), 0f)
+        assertEquals(337.5f, displayRotation(-22.5f), 0f)
+        assertEquals(0f, displayRotation(-360f), 0f)
+        assertEquals(360f, displayRotation(360f), 0f)
+        assertEquals(5f, displayRotation(365f), 0f)
+        assertEquals(0f, stepRotation(displayRotation(-90f), 90), 0f)
     }
 
     @Test fun rotationPreservesFractionalDegreesAndRejectsInvalidDrafts() {

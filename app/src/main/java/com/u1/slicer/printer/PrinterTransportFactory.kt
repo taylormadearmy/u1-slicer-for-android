@@ -36,7 +36,7 @@ class DefaultPrinterTransportFactory(
             val profile = machineProfileFactory(printer)
             MoonrakerTransport(
                 client = moonrakerClientFactory().also { client ->
-                    client.baseUrl = MoonrakerClient.normalizeUrl(printer.moonrakerUrl)
+                    client.configure(printer.moonrakerUrl, printer.apiKey)
                 },
                 u1 = printer.machine == MachineKind.SNAPMAKER_U1,
                 maxBedTemperatureC = profile?.maxBedTemperatureC

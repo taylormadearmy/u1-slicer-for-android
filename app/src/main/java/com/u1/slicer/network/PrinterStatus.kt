@@ -69,6 +69,9 @@ data class PrinterStatus(
     val extruders: List<ExtruderStatus> = emptyList(),
     val nozzles: List<NozzleHardwareStatus> = emptyList(),
     val filamentTrackSwitch: FilamentTrackSwitchStatus = FilamentTrackSwitchStatus(),
+    /** Moonraker virtual_sdcard byte counters, absent on unsupported printers. */
+    val filePosition: Long? = null,
+    val fileSize: Long? = null,
 ) {
     val isConnected: Boolean get() = state != "disconnected"
     val isPrinting: Boolean get() = state == "printing"
@@ -89,5 +92,14 @@ data class ExtruderStatus(
     val index: Int,
     val temp: Float,
     val target: Float,
-    val active: Boolean = false
+    val active: Boolean = false,
+    val maintenance: ToolheadMaintenance? = null,
+)
+
+/** Firmware counters. Unsupported fields stay unknown, never zero by default. */
+data class ToolheadMaintenance(
+    val switches: Long,
+    val switchesSinceMaintenance: Long?,
+    val retries: Long?,
+    val errors: Long?,
 )

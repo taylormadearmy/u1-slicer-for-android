@@ -68,6 +68,7 @@ import com.u1.slicer.data.OverrideMode
 import com.u1.slicer.data.OverrideValue
 import com.u1.slicer.data.SlicingOverrides
 import com.u1.slicer.printer.PrinterViewModel
+import com.u1.slicer.slice.SlicerTarget
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +86,7 @@ fun SettingsScreen(
     onNavigateMakerWorldLogin: () -> Unit = {}
 ) {
     val config by viewModel.config.collectAsState()
+    val sliceTarget by viewModel.effectiveSliceTarget.collectAsState()
     var nozzleTemp by rememberSaveable(config.nozzleTemp) { mutableStateOf(config.nozzleTemp.toString()) }
     var bedTemp by rememberSaveable(config.bedTemp) { mutableStateOf(config.bedTemp.toString()) }
     var printSpeed by rememberSaveable(config.printSpeed) { mutableStateOf(settingsNumber(config.printSpeed)) }
@@ -466,6 +468,13 @@ fun SettingsScreen(
                 SettingsTextField("Print Speed", printSpeed, parsedPrintSpeed == null) { printSpeed = it }
                 SettingsTextField("Travel Speed", travelSpeed, parsedTravelSpeed == null) { travelSpeed = it }
                 SettingsTextField("First Layer Speed", firstLayerSpeed, parsedFirstLayerSpeed == null) { firstLayerSpeed = it }
+                u1FirstLayerInfillTarget(sliceTarget, parsedFirstLayerSpeed)?.let { speed ->
+                    Text(
+                        "U1 first-layer infill targets $speed mm/s (2.1× this speed). Flow limits may reduce it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             // ---- Retraction ----
@@ -775,6 +784,12 @@ private fun InfoRow(label: String, value: String) {
 
 internal fun settingsNumber(value: Float): String =
     if (value.isFinite()) value.toBigDecimal().stripTrailingZeros().toPlainString() else ""
+
+// Mirrors the U1 motion setting in sapil_print.cpp. Other targets use their own profiles.
+internal fun u1FirstLayerInfillTarget(target: SlicerTarget, speed: Float?): String? {
+    if (target != SlicerTarget.SnapmakerU1 || speed == null || !speed.isFinite() || speed <= 0f) return null
+    return (speed.toBigDecimal() * "2.1".toBigDecimal()).stripTrailingZeros().toPlainString()
+}
 
 @Composable
 private fun SettingsTextField(

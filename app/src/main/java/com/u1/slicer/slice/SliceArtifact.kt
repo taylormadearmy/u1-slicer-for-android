@@ -29,6 +29,7 @@ sealed class SliceArtifact {
         val filamentNozzleMap: List<Int> = emptyList(),
         override val target: SlicerTarget = SlicerTarget.BambuA1Mini,
         val nozzleDiameter: Float = 0.4f,
+        val materialsBySource: Map<Int, String> = emptyMap(),
     ) : SliceArtifact()
 }
 
@@ -189,6 +190,7 @@ fun buildSliceArtifactWithTimings(
             filamentNozzleMap = filamentNozzleMap,
             target = target,
             nozzleDiameter = bambuNozzleDiameter,
+            materialsBySource = projectSourceIndices.zip(narrowedFilaments.second).toMap(),
         )
     } else {
         SliceArtifact.MoonrakerGcodeArtifact(

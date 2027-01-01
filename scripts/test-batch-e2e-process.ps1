@@ -39,6 +39,20 @@ foreach ($wait in @('Wait-State', 'Wait-LogPattern')) {
     $timeout = & $wait -Pattern 'SliceComplete|EXPORT_GCODE: success' -TimeoutSeconds 0 -Label 'stub'
     if ($timeout -notmatch '^TIMEOUT:' -or $timeout -match 'SliceComplete|EXPORT_GCODE: success') { throw 'Deadline expiry must fail rather than accept stale final-dump success.' }
 }
+function Dump-State {
+    return @('=== DUMP_STATE ===', 'State: SliceComplete gcodePath=old.gcode', 'ShowPlateSelector: true',
+        '=== DUMP_STATE ===', $script:CurrentState)
+}
+$script:CurrentState = 'State: Error'
+$result = Wait-State -Pattern 'State: SliceComplete' -TimeoutSeconds 1 -Label 'stub'
+if ($result -notmatch 'State: Error' -or $result -match 'SliceComplete|old.gcode') {
+    throw 'A prior success must not mask the current error.'
+}
+$script:CurrentState = 'State: SliceComplete gcodePath=new.gcode'
+$result = Wait-State -Pattern 'State: SliceComplete' -TimeoutSeconds 1 -Label 'stub'
+if ($result -notmatch 'new.gcode' -or $result -match 'old.gcode|ShowPlateSelector: true') {
+    throw 'Only the most recent dump may provide the output file and plate selector.'
+}
 function Test-Path { return $true }
 function Set-Content { param($Path, [Parameter(ValueFromPipeline)]$Value) process { $script:ScenarioFailure = $Value } }
 function Broadcast { throw 'POST_STARTUP_SENTINEL' }

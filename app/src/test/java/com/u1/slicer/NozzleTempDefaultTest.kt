@@ -29,7 +29,8 @@ class NozzleTempDefaultTest {
     @Test fun `lowercase petg returns 235`() { assertEquals(235, nozzleTempDefaultForMaterial("petg")) }
     @Test fun `mixed-case Abs returns 270`() { assertEquals(270, nozzleTempDefaultForMaterial("Abs")) }
 
-    @Test fun `unknown material falls back to 220`() { assertEquals(220, nozzleTempDefaultForMaterial("PC")) }
+    @Test fun `PC uses the bundled polycarbonate default`() { assertEquals(280, nozzleTempDefaultForMaterial("pc")) }
+    @Test fun `unknown material falls back to 220`() { assertEquals(220, nozzleTempDefaultForMaterial("UNKNOWN")) }
     @Test fun `empty string falls back to 220`()     { assertEquals(220, nozzleTempDefaultForMaterial("")) }
 }
 
