@@ -25,11 +25,11 @@ The native `.so` is pre-built in `app/src/main/jniLibs/arm64-v8a/`. Normal build
 ## Testing
 
 ```bash
-./gradlew testDebugUnitTest                        # 2428 JVM unit tests
-./gradlew connectedDebugAndroidTest                # 581 independent device tests, uses Orchestrator
+./gradlew testDebugUnitTest                        # 2627 JVM unit tests
+./gradlew connectedDebugAndroidTest                # 685 independent device tests, uses Orchestrator
 ```
 
-**3020 total tests:** 2428 JVM tests and 592 device tests. The default device run includes 581 independent tests. The remaining 11 require the upgrade or mock-host drivers named by `@RequiresExternalFixture`. Instrumented tests run each test in its own process (Android Test Orchestrator) to prevent native memory accumulation across slicing tests. An ARM64 Android device is required.
+**3323 total tests:** 2627 JVM tests and 696 device tests. The default device run includes 685 independent tests. The remaining 11 require the upgrade or mock-host drivers named by `@RequiresExternalFixture`. Instrumented tests run each test in its own process (Android Test Orchestrator) to prevent native memory accumulation across slicing tests. An ARM64 Android device is required.
 
 **Target device:** See `AGENTS.local.md` (or `CLAUDE.local.md`) for local device IDs. Pass the serial via `ANDROID_SERIAL=<id>` env var. Never deploy automated tests to personal or non-phone devices (the NF22E1 listed in local notes is off-limits).
 

@@ -116,11 +116,11 @@ The native `.so` is pre-built and committed to `app/src/main/jniLibs/arm64-v8a/`
 ## Testing
 
 ```bash
-./gradlew testDebugUnitTest              # 2515 JVM unit tests
-./gradlew connectedDebugAndroidTest      # 638 independent device tests (ARM64 required)
+./gradlew testDebugUnitTest              # 2627 JVM unit tests
+./gradlew connectedDebugAndroidTest      # 685 independent device tests (ARM64 required)
 ```
 
-**3164 total tests** covering G-code parsing/validation, feature-type tagging, 3MF sanitization, STL parsing, U1 and Bambu slicing integration, imported-profile preservation, printer protocols, Room DAOs, placement layout, native paint-state decoding, multi-plate canonical filament lists, ColorMix top-surface mixing, and more. There are 2515 JVM tests and 649 device tests. The default device run includes 638 tests; another 11 require upgrade or mock-host fixtures.
+**3323 total tests** covering G-code parsing/validation, feature-type tagging, 3MF sanitization, STL parsing, U1 and Bambu slicing integration, imported-profile preservation, printer protocols, Room DAOs, placement layout, native paint-state decoding, multi-plate canonical filament lists, ColorMix top-surface mixing, and more. There are 2627 JVM tests and 696 device tests. The default device run includes 685 tests; another 11 require upgrade or mock-host fixtures.
 
 Instrumented tests use [Android Test Orchestrator](https://developer.android.com/training/testing/instrumented-tests/androidx-test-libraries/runner#use-android) to run each test in its own process — prevents native memory accumulation across slicing tests.
 
