@@ -1202,6 +1202,11 @@ The following are candidate options for M5. We'll choose which to build next. Al
 
 ## Closed (recent)
 
+- **[v6.0.0-beta.3](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v6.0.0-beta.3) (prerelease 2027-01-02)** ships editable filament flow limits and ratios with visible inherited values. The resolver uses printer, nozzle and material presets and preserves imported flow settings on remapped rows after material edits.
+  - Prepare adds bed contact suggestions and saved filament choices. Preview adds layer playback, move inspection, tool changes, spool and cost estimates, and Klipper compatibility checks.
+  - Moonraker tools include bed mesh comparisons, live print progress, history, timelapses and U1 toolhead counters.
+  - All 2,627 JVM tests and 37 batch scenarios passed. All 696 Android tests passed including retries. One bed mesh timeout passed five unchanged reruns. Files installation and Play Protect checks passed on the Pixel 9a. The signed APK SHA-256 is `41db0e34f432f9c42fe0903e2d48b5795ec8f9450c8ed3a7a34964ff531ab8c8`.
+
 - **[v5.0.15](https://github.com/taylormadearmy/u1-slicer-for-android/releases/tag/v5.0.15) (released 2026-12-15)** fixes background model loading, reduces temporary storage use and resolves multi-word custom filament parents. All 2,428 JVM tests, 35 release-native tests and 10 Smoke-7 batch checks passed. Files installation and Play Protect scans passed. Published APK SHA-256 is `67b7437cdf7ec7da2ef7ac21f189262bf096d9797438f6264da1bffc82b8a55d`.
   - LongOpService handles Android 17 foreground promotion denial while keeping the startup watchdog fix for #158.
   - Large model entries now stream directly into the output ZIP after a size and checksum pass. Failed writes clean up incomplete archives. Foldy coaster and F1 calendar passed in the full device batch.
